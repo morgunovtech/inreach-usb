@@ -24,25 +24,32 @@ from .track import Track
 NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z_-]{0,63}\.fit", re.IGNORECASE)
 
 
+NEW, CHANGED = "new", "changed"
+
+
 class CopyError(Exception):
     """The reason, in words for the owner."""
 
 
 @dataclass
 class Result:
-    new: list[Track] = field(default_factory=list)
-    changed: list[Track] = field(default_factory=list)
+    copied: dict[str, str] = field(default_factory=dict)  # recording → NEW or CHANGED
     problems: list[str] = field(default_factory=list)
 
 
 def find_device(cfg: Config) -> Path | None:
-    """GARMIN/Activities of the connected device. macOS mounts a second GARMIN as «GARMIN 1»."""
+    """GARMIN/Activities of the connected device. macOS mounts a second GARMIN as «GARMIN 1».
+
+    A folder that is there but refuses us is returned too: pull() meets the same refusal and it gets reported.
+    """
     for volume in sorted(cfg.volumes.glob("GARMIN*")):
         activities = volume / "GARMIN" / "Activities"
         try:
             os.stat(activities)
         except (FileNotFoundError, NotADirectoryError):
             continue
+        except OSError:
+            pass
         return activities
     return None
 
@@ -55,23 +62,21 @@ def pull(cfg: Config, activities: Path, result: Result) -> None:
             continue
         stem = name[:-4]
         target, made_before = cfg.originals / f"{stem}.fit", cfg.tracks / f"{stem}.gpx"
+        existed = target.exists()
         try:
-            existed = target.exists()
-            copied = copy(activities / name, target, made_before)
-            if not copied and made_before.exists():
-                continue
-            made = convert(cfg, target)
+            if copy(activities / name, target, made_before):
+                result.copied[stem] = CHANGED if existed else NEW
         except CopyError as e:
             result.problems.append(f"{stem}: {e}")
             continue
-        except fit.FitError:
-            if copied:
-                result.problems.append(f"{stem}: не похож на трек, GPX не сделан")
+        if made_before.exists():
             continue
-        if copied:
-            (result.changed if existed else result.new).append(made)
-            if not made.complete:
-                result.problems.append(f"{stem}: запись оборвана, в GPX то, что прочиталось")
+        try:
+            convert(cfg, target)
+        except fit.FitError:
+            pass  # said once, when the copy is announced
+        except OSError as e:
+            result.problems.append(f"{stem}: GPX не записан ({e.strerror})")
 
 
 def copy(source: Path, target: Path, derived: Path) -> bool:

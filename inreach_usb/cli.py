@@ -11,6 +11,7 @@ from pathlib import Path
 
 from . import __version__, fit, launchd, notify, sync, track
 from .config import Config
+from .track import Track
 
 
 def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
@@ -33,10 +34,7 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
 
 
 def cmd_run(cfg: Config, quiet: bool = False) -> int:
-    try:
-        device = sync.find_device(cfg)
-    except OSError:  # it is there but closed to us: pull() meets the same refusal and says why
-        device = cfg.volumes / "GARMIN/GARMIN/Activities"
+    device = sync.find_device(cfg)
     if device is None:
         if not quiet:
             print("прибор не подключён (нет /Volumes/GARMIN/GARMIN/Activities)")
@@ -57,24 +55,31 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
         result.problems.insert(0, notify.NO_ACCESS)
     except OSError as e:
         result.problems.insert(0, f"копирование прервано ({e.strerror}), подключите прибор ещё раз")
-    copied = bool(result.new or result.changed)
-    # launchd calls on every mount of any disk: with nothing new, speak once per connection
-    said = {"connection": connection, "problems": result.problems}
-    if copied or state.get("said") != said:
-        title, text = notify.summary(result)
-        if not notify.send(title, text):
-            log("уведомление не показано")
-        log(title.removeprefix(f"{notify.TITLE}: ") + "".join(f"; {p}" for p in result.problems))
+    # A copy waits here until its notification is really shown, even through a failed run.
+    unsaid = {**state.get("unsaid", {}), **result.copied}
+    new, changed, wrong = describe(cfg, unsaid)
+    problems = result.problems + wrong
+    said = state.get("said", {})
+    same = bool(connection) and said.get("connection") == connection
+    known = said.get("problems", []) if same else []
+    # launchd calls on every mount of any disk: with nothing new to say, speak once per connection
+    if unsaid or not same or not set(problems) <= set(known):
+        title, text = notify.summary(new, changed, problems)
+        log(title.removeprefix(f"{notify.TITLE}: ") + "".join(f"; {p}" for p in problems))
         if not quiet:
             print(text)
+        if notify.send(title, text):
+            unsaid = {}
+            said = {"connection": connection, "problems": list(dict.fromkeys([*known, *problems]))}
+        else:
+            log("уведомление не показано, повторю при следующем запуске")
     elif not quiet:
         print("новых треков нет")
-    state["said"] = said
-    state["last_run"] = datetime.now().isoformat(timespec="seconds")
-    if copied:
+    state |= {"said": said, "unsaid": unsaid, "last_run": datetime.now().isoformat(timespec="seconds")}
+    if result.copied:
         state["last_copy"] = state["last_run"]
     save_state(cfg, state)
-    return 1 if result.problems else 0
+    return 1 if problems else 0
 
 
 def connection_id(device: Path) -> list[int]:
@@ -86,15 +91,28 @@ def connection_id(device: Path) -> list[int]:
     return [root.st_dev, int(root.st_mtime)]
 
 
+def describe(cfg: Config, copied: dict[str, str]) -> tuple[list[Track], list[Track], list[str]]:
+    """(new, changed, what is wrong with them), read from our own copies."""
+    new, changed, problems = [], [], []
+    for stem, kind in sorted(copied.items()):
+        try:
+            made = track.build(stem, fit.read((cfg.originals / f"{stem}.fit").read_bytes()))
+        except fit.FitError:
+            problems.append(f"{stem}: не похож на трек, GPX не сделан")
+            continue
+        except OSError:  # the owner has removed the copy before it was announced
+            continue
+        (new if kind == sync.NEW else changed).append(made)
+        if not made.complete:
+            problems.append(f"{stem}: запись оборвана, в GPX то, что прочиталось")
+    return new, changed, problems
+
+
 def cmd_status(cfg: Config) -> int:
     state = load_state(cfg)
     agent = launchd.plist_path(cfg).exists() and launchd.loaded()
     print(f"агент:    {'работает' if agent else 'не установлен (inreach-usb install)'}")
-    try:
-        device = sync.find_device(cfg)
-    except OSError:
-        device = None
-    print(f"прибор:   {'подключён' if device else 'не подключён'}")
+    print(f"прибор:   {'подключён' if sync.find_device(cfg) else 'не подключён'}")
     originals = sorted(cfg.originals.glob("*.fit"))
     print(f"треки:    {len(originals)} в {cfg.tracks}")
     for path in originals[-5:]:

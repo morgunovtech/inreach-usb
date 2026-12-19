@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import subprocess
 
-from .sync import Result
 from .track import Track
 
 TITLE = "inReach"
@@ -21,17 +20,16 @@ def km(metres: float) -> str:
     return f"{metres / 1000:.1f}".replace(".", ",") + " км"
 
 
-def summary(result: Result) -> tuple[str, str]:
+def summary(new: list[Track], changed: list[Track], problems: list[str]) -> tuple[str, str]:
     """(title, text). Order: what arrived, then the sparse ones, then what went wrong."""
-    tracks = result.new + result.changed
     parts = []
-    if result.new:
-        parts.append(f"новых треков — {len(result.new)}")
-    if result.changed:
-        parts.append(f"обновлено — {len(result.changed)}")
+    if new:
+        parts.append(f"новых треков — {len(new)}")
+    if changed:
+        parts.append(f"обновлено — {len(changed)}")
     if not parts:
-        parts.append("забрать не удалось" if result.problems else "новых треков нет")
-    return f"{TITLE}: {', '.join(parts)}", "\n".join(_lines(tracks, result.problems))
+        parts.append("забрать не удалось" if problems else "новых треков нет")
+    return f"{TITLE}: {', '.join(parts)}", "\n".join(_lines(new + changed, problems))
 
 
 def _lines(tracks: list[Track], problems: list[str]) -> list[str]:

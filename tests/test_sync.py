@@ -23,8 +23,8 @@ def snapshot(folder: Path) -> dict:
 class Sync(DeviceCase):
     def setUp(self):
         super().setUp()
-        self.sent = []
-        patch = mock.patch.object(notify, "send", lambda title, text: self.sent.append((title, text)) or True)
+        self.sent, self.shown = [], True
+        patch = mock.patch.object(notify, "send", lambda *said: self.sent.append(said) or self.shown)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -134,6 +134,60 @@ class Sync(DeviceCase):
                     patches.enter_context(mock.patch.object(sync.os, name, functools.partial(refuse, name=name)))
                 self.assertEqual(self.run_tool(), 1)
         self.assertEqual(self.sent[0], ("inReach: забрать не удалось", f"⚠️ {notify.NO_ACCESS}"))
+
+    def test_refusal_on_the_second_volume_name_is_said_at_every_connection(self):
+        device = self.connect({f"{A}.fit": activity(DENSE)}, volume="GARMIN 1")
+        real = {"listdir": os.listdir, "stat": os.stat}
+
+        def refuse(path, *args, name, **kw):
+            if path == device or (blind and path == device.parent.parent):
+                raise PermissionError(1, "no")
+            return real[name](path, *args, **kw)
+
+        with contextlib.ExitStack() as patches:
+            for name in real:
+                patches.enter_context(mock.patch.object(sync.os, name, functools.partial(refuse, name=name)))
+            blind = False
+            self.run_tool()
+            self.run_tool()
+            self.assertEqual(len(self.sent), 1)
+            os.utime(self.cfg.volumes / "GARMIN 1", (1, 1))
+            self.run_tool()
+            self.assertEqual(len(self.sent), 2)
+            blind = True  # the connection cannot be told apart: better twice than never
+            self.run_tool()
+            self.run_tool()
+        self.assertEqual(self.sent, [("inReach: забрать не удалось", f"⚠️ {notify.NO_ACCESS}")] * 4)
+
+    def test_broken_recording_is_said_once_and_stays_in_status(self):
+        self.connect({f"{A}.fit": activity(DENSE)[:-20], f"{B}.fit": b"not a track"})
+        self.assertEqual(self.run_tool(), 1)
+        self.run_tool()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("запись оборвана", self.sent[0][1])
+        with mock.patch.object(launchd, "loaded", lambda: True):
+            self.run_tool("status")
+        self.assertIn("запись оборвана", self.out)
+        self.assertIn("не похож на трек", self.out)
+
+    def test_notification_that_failed_is_repeated(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        self.shown = False
+        self.run_tool()
+        self.shown = True
+        self.run_tool()
+        self.run_tool()
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.sent[0], self.sent[1])
+
+    def test_gpx_that_was_not_written(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(sync, "convert", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.run_tool(), 1)
+        self.assertEqual(self.sent[0][0], "inReach: новых треков — 1")
+        self.assertIn("GPX не записан", self.sent[0][1])
+        self.assertEqual(self.run_tool(), 0)
+        self.assertIn(f"{A}.gpx", self.files())
 
     def test_missing_gpx_is_made_again(self):
         self.connect({f"{A}.fit": activity(DENSE)})
