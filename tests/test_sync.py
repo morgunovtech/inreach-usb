@@ -187,6 +187,26 @@ class Sync(DeviceCase):
         self.run_tool()
         self.assertEqual(self.sent[0][0], "inReach: новых треков — 1")
 
+    def test_full_disk_does_not_silence_the_notification(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(cli.os, "replace", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.run_tool(), 1)
+        self.assertIn("копирование прервано", self.sent[0][1])
+        with mock.patch.object(cli, "save_state", lambda *a: False):
+            self.assertEqual(self.run_tool(), 1)
+        self.assertEqual(self.sent[1][0], "inReach: новых треков — 1")
+        self.assertIn("состояние не записано", self.sent[1][1])
+
+    def test_run_stopped_by_hand_does_not_clear_the_last_refusal(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(sync, "pull", side_effect=PermissionError(1, "no")):
+            self.run_tool()
+        before = cli.load_state(self.cfg)
+        with mock.patch.object(sync, "pull", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_tool()
+        self.assertEqual(cli.load_state(self.cfg)["problems"], [notify.NO_ACCESS])
+        self.assertEqual(cli.load_state(self.cfg)["last_run"], before["last_run"])
+
     def test_refusal_is_in_status_until_it_is_gone(self):
         self.connect({f"{A}.fit": activity(DENSE)})
         self.shown = False  # even when the notification did not come up

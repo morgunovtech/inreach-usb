@@ -14,6 +14,7 @@ from .config import Config
 from .track import Track
 
 BROKEN, UNREADABLE = "запись оборвана", "не читается"
+NOT_SAVED = "состояние не записано: проверьте, есть ли место на диске Mac"
 
 
 def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
@@ -53,19 +54,25 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
     state = load_state(cfg)
     connection = connection_id(device)
     result = sync.Result()
+    finished = False
     try:
         sync.pull(cfg, device, result)
+        finished = True
     except PermissionError:
+        finished = True
         result.problems.insert(0, notify.NO_ACCESS)
     except OSError as e:
+        finished = True
         result.problems.insert(0, f"копирование прервано ({e.strerror}), подключите прибор ещё раз")
     finally:  # before anything is shown: a run stopped from here on loses neither a copy nor a refusal
         state["unsaid"] = {**state.get("unsaid", {}), **result.copied}
-        state["problems"] = result.problems
-        state["last_run"] = datetime.now().isoformat(timespec="seconds")
+        at = datetime.now().isoformat(timespec="seconds")
         if result.copied:
-            state["last_copy"] = state["last_run"]
-        save_state(cfg, state)
+            state["last_copy"] = at
+        if finished:  # a run stopped by hand has checked nothing: what the last one found still stands
+            state |= {"problems": result.problems, "last_run": at}
+        if not save_state(cfg, state):
+            result.problems.append(NOT_SAVED)
     new, changed, wrong = describe(cfg, state["unsaid"])
     problems = result.problems + wrong
     title, text = notify.summary(new, changed, problems)
@@ -180,7 +187,12 @@ def load_state(cfg: Config) -> dict:
     return state if isinstance(state, dict) else {}
 
 
-def save_state(cfg: Config, state: dict) -> None:
+def save_state(cfg: Config, state: dict) -> bool:
+    """False when the disk refuses, a full one for example: the owner must still get the notification."""
     temporary = cfg.state_dir / ".state.json.tmp"
-    temporary.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(temporary, cfg.state_dir / "state.json")
+    try:
+        temporary.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(temporary, cfg.state_dir / "state.json")
+    except OSError:
+        return False
+    return True
