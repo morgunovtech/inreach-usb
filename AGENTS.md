@@ -6,4 +6,4 @@ Rules for coding agents working in this repository (Codex reads this file; Claud
 - No twins: when rewriting or porting code, delete the old version in the same PR.
 - Never commit secrets (`.env`, credential files). A secret that reached git history is revoked first; rewriting history comes second.
 - When the project gains a bot, API key, server, DNS record or hosted project, add it to the "Что проект создаёт снаружи" table in README.md.
-- A page, status page or PDF report uses the morgunov.tech design system (`https://s.morgunov.tech/ds/v1/`, guide: `about-me-page/ds/v1/USAGE.md`): `--v4-*` tokens, IBM Plex, square corners, no shadows or gradients, no emoji in the chrome, no font-weight 700.
+- The device is only read. No real track or position in the repository: tests build synthetic FIT files. Standard library only.
