@@ -13,6 +13,8 @@ from . import __version__, fit, launchd, notify, sync, track
 from .config import Config
 from .track import Track
 
+BROKEN, UNREADABLE = "запись оборвана", "не читается"
+
 
 def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     parser = argparse.ArgumentParser(prog="inreach-usb", description=__doc__)
@@ -46,6 +48,8 @@ def cmd_run(cfg: Config, quiet: bool = False) -> int:
 
 
 def _pull(cfg: Config, device: Path, quiet: bool) -> int:
+    """Keeps in state.json: `unsaid` — copies not announced yet, `problems` — what is wrong as of the last run,
+    `said` — what the owner has already been told during this connection."""
     state = load_state(cfg)
     connection = connection_id(device)
     result = sync.Result()
@@ -55,30 +59,30 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
         result.problems.insert(0, notify.NO_ACCESS)
     except OSError as e:
         result.problems.insert(0, f"копирование прервано ({e.strerror}), подключите прибор ещё раз")
-    # A copy waits here until its notification is really shown, even through a failed run.
-    unsaid = {**state.get("unsaid", {}), **result.copied}
-    new, changed, wrong = describe(cfg, unsaid)
+    finally:  # before anything is shown: a run stopped from here on loses neither a copy nor a refusal
+        state["unsaid"] = {**state.get("unsaid", {}), **result.copied}
+        state["problems"] = result.problems
+        state["last_run"] = datetime.now().isoformat(timespec="seconds")
+        if result.copied:
+            state["last_copy"] = state["last_run"]
+        save_state(cfg, state)
+    new, changed, wrong = describe(cfg, state["unsaid"])
     problems = result.problems + wrong
+    title, text = notify.summary(new, changed, problems)
     said = state.get("said", {})
     same = bool(connection) and said.get("connection") == connection
     known = said.get("problems", []) if same else []
     # launchd calls on every mount of any disk: with nothing new to say, speak once per connection
-    if unsaid or not same or not set(problems) <= set(known):
-        title, text = notify.summary(new, changed, problems)
+    if state["unsaid"] or not same or not set(problems) <= set(known):
         log(title.removeprefix(f"{notify.TITLE}: ") + "".join(f"; {p}" for p in problems))
-        if not quiet:
-            print(text)
         if notify.send(title, text):
-            unsaid = {}
-            said = {"connection": connection, "problems": list(dict.fromkeys([*known, *problems]))}
+            state["unsaid"] = {}
+            state["said"] = {"connection": connection, "problems": list(dict.fromkeys([*known, *problems]))}
+            save_state(cfg, state)
         else:
             log("уведомление не показано, повторю при следующем запуске")
-    elif not quiet:
-        print("новых треков нет")
-    state |= {"said": said, "unsaid": unsaid, "last_run": datetime.now().isoformat(timespec="seconds")}
-    if result.copied:
-        state["last_copy"] = state["last_run"]
-    save_state(cfg, state)
+    if not quiet:
+        print(f"{title}\n{text}")
     return 1 if problems else 0
 
 
@@ -104,7 +108,7 @@ def describe(cfg: Config, copied: dict[str, str]) -> tuple[list[Track], list[Tra
             continue
         (new if kind == sync.NEW else changed).append(made)
         if not made.complete:
-            problems.append(f"{stem}: запись оборвана, в GPX то, что прочиталось")
+            problems.append(f"{stem}: {BROKEN}, в GPX то, что прочиталось")
     return new, changed, problems
 
 
@@ -115,14 +119,16 @@ def cmd_status(cfg: Config) -> int:
     print(f"прибор:   {'подключён' if sync.find_device(cfg) else 'не подключён'}")
     originals = sorted(cfg.originals.glob("*.fit"))
     print(f"треки:    {len(originals)} в {cfg.tracks}")
-    for path in originals[-5:]:
-        print(f"          {_line(path)}")
+    for i, path in enumerate(originals):
+        line = _line(path)
+        if i >= len(originals) - 5 or BROKEN in line or UNREADABLE in line:
+            print(f"          {line}")
     missing = [p.stem for p in originals if not (cfg.tracks / f"{p.stem}.gpx").exists()]
     if missing:
         print(f"без GPX:  {', '.join(missing)}")
     print(f"забирал:  {state.get('last_copy', 'ещё ни разу')}")
     print(f"проверял: {state.get('last_run', 'ещё ни разу')}")
-    for problem in state.get("said", {}).get("problems", []):
+    for problem in state.get("problems", []):
         print(f"⚠️  {problem}")
     return 0 if agent else 1
 
@@ -131,9 +137,10 @@ def _line(path: Path) -> str:
     try:
         made = track.build(path.stem, fit.read(path.read_bytes()))
     except (OSError, fit.FitError) as e:
-        return f"{path.stem}  не читается: {e}"
+        return f"{path.stem}  {UNREADABLE}: {e}"
     sparse = f"  ⚠️ редкий, {made.sparse_share:.0%} пути прямыми" if made.sparse else ""
-    return f"{made.name}  {notify.km(made.metres):>9}  точек {made.points}, частей {len(made.segments)}{sparse}"
+    broken = "" if made.complete else f"  ⚠️ {BROKEN}"
+    return f"{made.name}  {notify.km(made.metres):>9}  точек {made.points}, частей {len(made.segments)}{sparse}{broken}"
 
 
 def cmd_convert(cfg: Config) -> int:
@@ -143,7 +150,7 @@ def cmd_convert(cfg: Config) -> int:
             sync.convert(cfg, path)
         except (OSError, fit.FitError) as e:
             bad += 1
-            print(f"{path.stem}  не читается: {e}")
+            print(f"{path.stem}  {UNREADABLE}: {e}")
         else:
             print(_line(path))
     return 1 if bad else 0

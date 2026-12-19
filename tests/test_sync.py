@@ -168,7 +168,7 @@ class Sync(DeviceCase):
         with mock.patch.object(launchd, "loaded", lambda: True):
             self.run_tool("status")
         self.assertIn("запись оборвана", self.out)
-        self.assertIn("не похож на трек", self.out)
+        self.assertIn("не читается", self.out)
 
     def test_notification_that_failed_is_repeated(self):
         self.connect({f"{A}.fit": activity(DENSE)})
@@ -179,6 +179,40 @@ class Sync(DeviceCase):
         self.run_tool()
         self.assertEqual(len(self.sent), 2)
         self.assertEqual(self.sent[0], self.sent[1])
+
+    def test_run_stopped_while_the_notification_is_shown(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(notify, "send", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_tool()
+        self.run_tool()
+        self.assertEqual(self.sent[0][0], "inReach: новых треков — 1")
+
+    def test_refusal_is_in_status_until_it_is_gone(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        self.shown = False  # even when the notification did not come up
+        real = os.listdir
+
+        def refuse(path):
+            if path == self.cfg.volumes / "GARMIN/GARMIN/Activities":
+                raise PermissionError(1, "no")
+            return real(path)
+
+        def status():
+            with mock.patch.object(launchd, "loaded", lambda: True):
+                self.run_tool("status")
+            return self.out
+
+        with mock.patch.object(sync.os, "listdir", refuse):
+            self.run_tool()
+            self.assertIn(notify.NO_ACCESS, status())
+            self.shown = True
+            self.run_tool()
+            # asked by hand again, with the refusal already announced: the reason, not "nothing new"
+            self.run_tool("run")
+            self.assertIn(notify.NO_ACCESS, self.out)
+            self.assertNotIn("новых треков нет", self.out)
+        self.run_tool()
+        self.assertNotIn(notify.NO_ACCESS, status())
 
     def test_gpx_that_was_not_written(self):
         self.connect({f"{A}.fit": activity(DENSE)})
