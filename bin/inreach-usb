@@ -1,0 +1,13 @@
+#!/bin/sh
+# inreach-usb: runs the package from this checkout with the newest Python 3.12+ it finds.
+# Plain python3 on macOS can be Apple's 3.9 (/usr/bin/python3), so it is the last resort.
+# Works through a symlink (~/.local/bin/inreach-usb) and under launchd's short PATH.
+here="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)" || exit 1
+PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+for py in python3.15 python3.14 python3.13 python3.12 python3; do
+  if command -v "$py" >/dev/null 2>&1 && "$py" -c 'import sys; sys.exit(sys.version_info < (3, 12))' 2>/dev/null; then
+    exec "$py" -I -B -c 'import sys; sys.path.insert(0, sys.argv.pop(1)); from inreach_usb.cli import main; sys.exit(main())' "$here" "$@"
+  fi
+done
+echo "inreach-usb needs Python 3.12 or newer (brew install python)" >&2
+exit 1
