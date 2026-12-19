@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
@@ -70,7 +71,7 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
         if result.copied:
             state["last_copy"] = at
         if finished:  # a run stopped by hand has checked nothing: what the last one found still stands
-            state |= {"problems": result.problems, "last_run": at}
+            state |= {"problems": list(result.problems), "last_run": at}
         if not save_state(cfg, state):
             result.problems.append(NOT_SAVED)
     new, changed, wrong = describe(cfg, state["unsaid"])
@@ -175,8 +176,12 @@ def cmd_uninstall(cfg: Config) -> int:
 
 
 def log(line: str) -> None:
-    """launchd sends this to ~/Library/Logs/inreach-usb.log. Counts and file names, never a position."""
-    print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}", flush=True)
+    """launchd sends this to ~/Library/Logs/inreach-usb.log. Counts and file names, never a position.
+
+    A full disk must not stop the run here: the notification comes after the log.
+    """
+    with contextlib.suppress(OSError):
+        print(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}", flush=True)
 
 
 def load_state(cfg: Config) -> dict:

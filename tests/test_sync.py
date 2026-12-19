@@ -197,6 +197,12 @@ class Sync(DeviceCase):
         self.assertEqual(self.sent[1][0], "inReach: новых треков — 1")
         self.assertIn("состояние не записано", self.sent[1][1])
 
+    def test_log_that_cannot_be_written_does_not_silence_the_notification(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch("builtins.print", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.run_tool(), 0)
+        self.assertEqual(self.sent[0][0], "inReach: новых треков — 1")
+
     def test_run_stopped_by_hand_does_not_clear_the_last_refusal(self):
         self.connect({f"{A}.fit": activity(DENSE)})
         with mock.patch.object(sync, "pull", side_effect=PermissionError(1, "no")):
