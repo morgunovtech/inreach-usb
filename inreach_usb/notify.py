@@ -1,8 +1,9 @@
-"""What the owner sees: the text of the notification, and sending it."""
+"""What the owner sees: the text of the notification, sending it, and opening the folder."""
 
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 from .track import Track
 
@@ -51,9 +52,19 @@ def _lines(tracks: list[Track], problems: list[str]) -> list[str]:
     return lines or ["Всё уже в ~/inReach-tracks"]
 
 
+def reveal(path: Path) -> bool:
+    """Opens the folder in Finder with this file selected: seen under Do Not Disturb too, where a banner is not."""
+    command = ["/usr/bin/open", "-R", str(path)] if path.exists() else ["/usr/bin/open", str(path.parent)]
+    return _run(command)
+
+
 def send(title: str, text: str) -> bool:
+    return _run(["/usr/bin/osascript", "-e", SCRIPT, text, title])
+
+
+def _run(command: list[str]) -> bool:
     try:
-        done = subprocess.run(["/usr/bin/osascript", "-e", SCRIPT, text, title], capture_output=True, timeout=30)
+        done = subprocess.run(command, capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0

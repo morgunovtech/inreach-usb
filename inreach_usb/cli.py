@@ -74,6 +74,9 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
             state |= {"problems": list(result.problems), "last_run": at}
         if not save_state(cfg, state):
             result.problems.append(NOT_SAVED)
+    arrived = [stem for stem, kind in result.copied.items() if kind == sync.NEW]
+    if arrived and not notify.reveal(cfg.tracks / f"{max(arrived)}.gpx"):  # names are dates: the newest
+        log("папка с треками не открылась")
     new, changed, wrong = describe(cfg, state["unsaid"])
     problems = result.problems + wrong
     title, text = notify.summary(new, changed, problems)

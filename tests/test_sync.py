@@ -24,9 +24,14 @@ class Sync(DeviceCase):
     def setUp(self):
         super().setUp()
         self.sent, self.shown = [], True
-        patch = mock.patch.object(notify, "send", lambda *said: self.sent.append(said) or self.shown)
-        patch.start()
-        self.addCleanup(patch.stop)
+        self.opened = []
+        for name, stub in {
+            "send": lambda *said: self.sent.append(said) or self.shown,
+            "reveal": lambda path: self.opened.append(path.name) or True,
+        }.items():
+            patch = mock.patch.object(notify, name, stub)
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def run_tool(self, *args: str) -> int:
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -59,6 +64,23 @@ class Sync(DeviceCase):
         self.run_tool()
         self.assertEqual(self.sent[1:], [("inReach: новых треков нет", "Всё уже в ~/inReach-tracks")])
         self.assertEqual(snapshot(self.cfg.tracks), before)
+
+    def test_folder_opens_on_the_newest_new_track_and_only_then(self):
+        self.connect({f"{A}.fit": activity(DENSE), f"{B}.fit": activity(DENSE)})
+        self.run_tool()
+        self.assertEqual(self.opened, [f"{max(A, B)}.gpx"])
+        os.utime(self.cfg.volumes / "GARMIN", (1, 1))
+        self.run_tool()  # nothing new
+        self.connect({f"{A}.fit": activity([*DENSE, 100, 105])})
+        self.run_tool()  # an old recording has grown
+        self.assertEqual(len(self.opened), 1)
+
+    def test_folder_that_did_not_open_does_not_silence_the_notification(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(notify, "reveal", lambda path: False):
+            self.run_tool()
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("папка с треками не открылась", self.out)
 
     def test_device_is_only_read(self):
         self.connect({f"{A}.fit": activity(DENSE), f"{B}.fit": b"broken"})
@@ -321,6 +343,18 @@ class Agent(DeviceCase):
         self.assertFalse(launchd.plist_path(self.cfg).exists())
         self.assertFalse(launchd.link_path(self.cfg).is_symlink())
         self.assertEqual(calls[:4], ["bootout", "bootstrap", "bootout", "bootstrap"])
+
+    def test_folder_opens_with_the_track_selected_or_without_it(self):
+        self.cfg.tracks.mkdir()
+        made = self.cfg.tracks / f"{A}.gpx"
+        with mock.patch.object(notify.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            notify.reveal(made)  # the GPX could not be made
+            made.touch()
+            self.assertTrue(notify.reveal(made))
+        folder, selected = (call.args[0] for call in run.call_args_list)
+        self.assertEqual(folder, ["/usr/bin/open", str(self.cfg.tracks)])
+        self.assertEqual(selected, ["/usr/bin/open", "-R", str(made)])
 
     def test_notification_text_is_an_argument_not_a_script(self):
         with mock.patch.object(notify.subprocess, "run") as run:
