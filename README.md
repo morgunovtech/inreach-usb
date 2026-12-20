@@ -51,6 +51,7 @@ gh repo clone morgunovtech/inreach-usb ~/inreach-usb
 inreach-usb status      # стоит ли агент, подключён ли прибор, последние треки
 inreach-usb run         # забрать сейчас, не дожидаясь подключения
 inreach-usb convert     # пересобрать все GPX из fit/ после правки перевода
+inreach-usb install     # поставить агент и команду заново (после правки launchd.py)
 inreach-usb uninstall   # убрать агент и команду; треки остаются
 ```
 
