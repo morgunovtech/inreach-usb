@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import plistlib
 import subprocess
+import time
 from pathlib import Path
 
 from .config import Config
@@ -51,9 +52,12 @@ def install(cfg: Config, script: Path = SCRIPT) -> None:
     _launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
     with target.open("wb") as fh:
         plistlib.dump(build(cfg, script), fh)
-    done = _launchctl("bootstrap", f"gui/{os.getuid()}", str(target))
-    if done.returncode:
-        raise SystemExit(f"launchctl bootstrap: {done.stderr.strip()}")
+    for _ in range(20):  # bootout returns before the job is gone, and bootstrap is refused until it is
+        done = _launchctl("bootstrap", f"gui/{os.getuid()}", str(target))
+        if done.returncode == 0:
+            return
+        time.sleep(0.5)
+    raise SystemExit(f"launchctl bootstrap: {done.stderr.strip()}")
 
 
 def uninstall(cfg: Config, script: Path = SCRIPT) -> bool:
