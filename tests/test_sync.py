@@ -344,6 +344,35 @@ class Agent(DeviceCase):
         self.assertFalse(launchd.link_path(self.cfg).is_symlink())
         self.assertEqual(calls[:4], ["bootout", "bootstrap", "bootout", "bootstrap"])
 
+    def install(self, refusals):
+        """install() with a launchctl that refuses the first bootstraps; no real sleep."""
+        self.calls = []
+
+        def launchctl(*args):
+            self.calls.append(args[0])
+            refused = args[0] == "bootstrap" and self.calls.count("bootstrap") <= refusals
+            return mock.Mock(returncode=5 if refused else 0, stderr="Bootstrap failed: 5\n" if refused else "")
+
+        with (
+            mock.patch.object(launchd, "_launchctl", launchctl),
+            mock.patch.object(launchd.time, "sleep") as sleep,
+        ):
+            try:
+                launchd.install(self.cfg)
+            finally:
+                self.slept = sleep.call_args_list
+
+    def test_install_tries_again_while_the_old_job_is_going(self):
+        self.install(refusals=2)
+        self.assertEqual(self.calls, ["bootout", "bootstrap", "bootstrap", "bootstrap"])
+        self.assertEqual(self.slept, [mock.call(0.5)] * 2)
+
+    def test_install_fails_with_the_reason_when_launchd_never_takes_the_job(self):
+        with self.assertRaises(SystemExit) as failed:
+            self.install(refusals=99)
+        self.assertEqual(self.calls.count("bootstrap"), 20)
+        self.assertIn("Bootstrap failed: 5", str(failed.exception))
+
     def test_folder_opens_with_the_track_selected_or_without_it(self):
         self.cfg.tracks.mkdir()
         made = self.cfg.tracks / f"{A}.gpx"

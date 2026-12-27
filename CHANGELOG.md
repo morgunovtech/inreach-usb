@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1 — 2026-12-27
+
+- `install` no longer fails when the old LaunchAgent is still going: `launchctl bootout` returns before the job is gone, and the `bootstrap` right after it may be refused. It is tried up to 20 times, 0.5 s apart; when launchd never takes the job, the command fails with launchd's reason, as before.
+
 ## 0.1.0 — 2026-12-19
 
 First version.
