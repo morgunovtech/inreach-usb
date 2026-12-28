@@ -1,5 +1,6 @@
 # The only pip dependency is ruff (CI lint); the tool itself is standard library.
-# No auto-merge: a private repo on the free plan has no branch protection.
+# Minor and patch updates merge by themselves after CI (workflows/dependabot-automerge.yml); a major
+# comes in a PR of its own.
 version: 2
 updates:
   - package-ecosystem: pip
@@ -10,6 +11,7 @@ updates:
     groups:
       deps:
         patterns: ["*"]
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
