@@ -6,9 +6,10 @@
 
 Только стандартная библиотека Python 3.12+, без зависимостей.
 
-## Что нужно на приборе
+## Что нужно
 
-Режим USB — **Mass Storage** (в настройках прибора: USB Mode). Тогда на Mac появляется диск `GARMIN`, записи лежат в `GARMIN/Activities/ГГГГ-ММ-ДД-чч-мм-сс.fit`. В режиме Garmin диска нет, и забирать нечего. Проверено только с inReach Mini 2.
+- Mac с Python 3.12 или новее (`brew install python`).
+- Прибор Garmin inReach. Режим USB — **Mass Storage** (в настройках прибора: USB Mode). Тогда на Mac появляется диск `GARMIN`, записи лежат в `GARMIN/Activities/ГГГГ-ММ-ДД-чч-мм-сс.fit`. В режиме Garmin диска нет, и забирать нечего. Проверено только с inReach Mini 2.
 
 ## Что происходит при подключении
 
@@ -47,7 +48,7 @@ git clone https://github.com/morgunovtech/inreach-usb.git ~/inreach-usb
 ~/inreach-usb/bin/inreach-usb install
 ```
 
-Уведомления и команды — на английском. Русский включает `install --lang ru`, выбор запоминается:
+Уведомления и команды — на английском. Русский включает `install --lang ru`, обратно — `--lang en`; выбор запоминается:
 
 ```bash
 ~/inreach-usb/bin/inreach-usb install --lang ru
@@ -58,6 +59,12 @@ git clone https://github.com/morgunovtech/inreach-usb.git ~/inreach-usb
 Папка клона не может называться `~/inreach-tracks`: диск Mac не различает регистр, и это та же папка, что `~/inReach-tracks`.
 
 ## Команды
+
+`install` кладёт ссылку на команду в `~/.local/bin`. Если `inreach-usb` не находится, этой папки ещё нет в `PATH`: добавьте её и откройте новый терминал.
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+```
 
 ```bash
 inreach-usb status      # стоит ли агент, подключён ли прибор, последние треки
@@ -72,6 +79,8 @@ inreach-usb uninstall   # убрать агент и команду; треки 
 **Обновление:** агент работает из клона, поэтому обновить — это `git -C ~/inreach-usb pull`; сам инструмент не обновляется.
 
 ## Проверка
+
+Тестам нужен только Python; `ruff` ставится из `requirements-dev.txt` или через `brew install ruff`.
 
 ```bash
 ruff check . && ruff format --check . && python3 -m unittest discover -s tests -t .
