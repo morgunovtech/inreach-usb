@@ -56,6 +56,12 @@ Both load the map from the internet, so its provider sees which area you look at
 
 ## Commands
 
+`install` links the command into `~/.local/bin`. If `inreach-usb` is not found, that folder is not in your `PATH` yet; add it and open a new terminal:
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
+```
+
 ```bash
 inreach-usb status      # is the agent installed, is the device connected, the last tracks
 inreach-usb run         # copy now, without waiting for a connection
@@ -73,6 +79,8 @@ The log is `~/Library/Logs/inreach-usb.log`: numbers and file names, no position
 Tracks are personal movements. They stay in `~/inReach-tracks` on this Mac, are sent nowhere and never get into the repository; the positions in the tests are made up.
 
 ## Checks
+
+The tests need Python only; `ruff` comes from `requirements-dev.txt` (`brew install ruff` does too).
 
 ```bash
 ruff check . && ruff format --check . && python3 -m unittest discover -s tests -t .
