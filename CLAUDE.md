@@ -17,10 +17,10 @@ None: the LaunchAgent `tech.morgunov.inreach-usb` runs `bin/inreach-usb run` fro
 - The device is read-only: never write, rename, touch or delete anything under `/Volumes`.
 - The tracks are the owner's movements: no real track, position or file from `~/inReach-tracks` in the repository, a test, a log, a PR or a report. Tests build synthetic FIT files with made-up positions (`tests/helpers.py`). Nothing is sent anywhere.
 - A good copy is never lost: a changed recording moves the old copy to `fit/replaced/`, a damaged one does not replace it.
-- macOS ties the access to removable disks to the Python binary of one Homebrew version, whatever starts it (checked in the `tccd` log, 2026-12-19): after a Python update it asks again. A refusal must stay visible to the owner (`notify.NO_ACCESS`).
+- macOS ties the access to removable disks to the Python binary of one Homebrew version, whatever starts it (checked in the `tccd` log, 2026-12-19): after a Python update it asks again. A refusal must stay visible to the owner (the text `no_access`).
 - A change in `fit.py` or `track.py` that affects the GPX: run `inreach-usb convert` after the merge.
-- What the owner sees (notifications, command output, README) is in Russian; code and comments are in English.
+- What a person sees (notifications, command output) is in `inreach_usb/i18n.py`, English and Russian under one key; no such text anywhere else. English is the default, `install --lang ru` keeps Russian (this Mac's choice). README.md and README.ru.md say the same. Code and comments are in English.
 
 ## Outside the repo
 
-Keep the "Что проект создаёт снаружи" table in README.md current whenever the project gains a bot, key, server, DNS record or hosted project.
+Keep the "What it creates outside the repo" table in README.md current whenever the project gains a bot, key, server, DNS record or hosted project.

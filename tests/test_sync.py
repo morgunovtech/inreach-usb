@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from inreach_usb import cli, launchd, notify, sync
+from inreach_usb.i18n import t
 from tests.helpers import DeviceCase, activity
 
 A, B = "2023-11-14-22-13-20", "2023-12-01-08-00-00"
@@ -52,7 +53,7 @@ class Sync(DeviceCase):
         device = self.connect({f"{A}.fit": activity(DENSE, metres=2110), "._x.fit": b"x", "notes.txt": b"x"})
         self.assertEqual(self.run_tool(), 0)
         self.assertEqual(self.files(), [f"{A}.gpx", f"fit/{A}.fit"])
-        self.assertEqual(self.sent, [("inReach: новых треков — 1", "14.11.2023 22:13 — 2,1 км")])
+        self.assertEqual(self.sent, [("inReach: new tracks: 1", "2023-11-14 22:13 — 2.1 km")])
         self.assertEqual((self.cfg.originals / f"{A}.fit").read_bytes(), (device / f"{A}.fit").read_bytes())
         before = snapshot(self.cfg.tracks)
         # the same connection, another disk mounted: silence
@@ -62,7 +63,7 @@ class Sync(DeviceCase):
         os.utime(self.cfg.volumes / "GARMIN", (1, 1))
         self.run_tool()
         self.run_tool()
-        self.assertEqual(self.sent[1:], [("inReach: новых треков нет", "Всё уже в ~/inReach-tracks")])
+        self.assertEqual(self.sent[1:], [("inReach: no new tracks", "Everything is already in ~/inReach-tracks")])
         self.assertEqual(snapshot(self.cfg.tracks), before)
 
     def test_folder_opens_on_the_newest_new_track_and_only_then(self):
@@ -80,7 +81,7 @@ class Sync(DeviceCase):
         with mock.patch.object(notify, "reveal", lambda path: False):
             self.run_tool()
         self.assertEqual(len(self.sent), 1)
-        self.assertIn("папка с треками не открылась", self.out)
+        self.assertIn("the folder with the tracks did not open", self.out)
 
     def test_device_is_only_read(self):
         self.connect({f"{A}.fit": activity(DENSE), f"{B}.fit": b"broken"})
@@ -93,7 +94,7 @@ class Sync(DeviceCase):
         self.run_tool()
         self.connect({f"{A}.fit": activity([*DENSE, 100, 105])})
         self.run_tool()
-        self.assertEqual(self.sent[-1][0], "inReach: обновлено — 1")
+        self.assertEqual(self.sent[-1][0], "inReach: updated: 1")
         self.assertEqual((self.cfg.tracks / f"{A}.gpx").read_text().count("<trkpt"), len(DENSE) + 2)
         old = list((self.cfg.originals / "replaced").iterdir())
         self.assertEqual([p.read_bytes() for p in old], [activity(DENSE)])
@@ -105,7 +106,7 @@ class Sync(DeviceCase):
         self.connect({f"{A}.fit": activity(DENSE)[:-20]})
         self.assertEqual(self.run_tool(), 1)
         self.assertEqual(snapshot(self.cfg.tracks), before)
-        self.assertIn("оставлена прежняя копия", self.sent[-1][1])
+        self.assertIn("the earlier copy is kept", self.sent[-1][1])
 
     def test_copy_that_differs_is_thrown_away(self):
         device = self.connect({f"{A}.fit": activity(DENSE)})
@@ -120,7 +121,7 @@ class Sync(DeviceCase):
         with mock.patch.object(Path, "read_bytes", unstable):
             self.assertEqual(self.run_tool(), 1)
         self.assertEqual(self.files(), [])
-        self.assertIn("не совпала", self.sent[0][1])
+        self.assertIn("did not match", self.sent[0][1])
 
     def test_cable_pulled_out_halfway(self):
         device = self.connect({f"{A}.fit": activity(DENSE), f"{B}.fit": activity(DENSE)})
@@ -135,8 +136,8 @@ class Sync(DeviceCase):
             self.assertEqual(self.run_tool(), 1)
         self.assertEqual(self.files(), [f"{A}.gpx", f"fit/{A}.fit"])
         title, text = self.sent[0]
-        self.assertEqual(title, "inReach: новых треков — 1")
-        self.assertIn("копирование прервано", text)
+        self.assertEqual(title, "inReach: new tracks: 1")
+        self.assertIn("copying was interrupted", text)
         # the next connection brings the rest
         self.assertEqual(self.run_tool(), 0)
         self.assertIn(f"{B}.gpx", self.files())
@@ -155,7 +156,7 @@ class Sync(DeviceCase):
                 for name in closed:
                     patches.enter_context(mock.patch.object(sync.os, name, functools.partial(refuse, name=name)))
                 self.assertEqual(self.run_tool(), 1)
-        self.assertEqual(self.sent[0], ("inReach: забрать не удалось", f"⚠️ {notify.NO_ACCESS}"))
+        self.assertEqual(self.sent[0], ("inReach: could not copy the tracks", f"⚠️ {t('no_access')}"))
 
     def test_refusal_on_the_second_volume_name_is_said_at_every_connection(self):
         device = self.connect({f"{A}.fit": activity(DENSE)}, volume="GARMIN 1")
@@ -179,18 +180,18 @@ class Sync(DeviceCase):
             blind = True  # the connection cannot be told apart: better twice than never
             self.run_tool()
             self.run_tool()
-        self.assertEqual(self.sent, [("inReach: забрать не удалось", f"⚠️ {notify.NO_ACCESS}")] * 4)
+        self.assertEqual(self.sent, [("inReach: could not copy the tracks", f"⚠️ {t('no_access')}")] * 4)
 
     def test_broken_recording_is_said_once_and_stays_in_status(self):
         self.connect({f"{A}.fit": activity(DENSE)[:-20], f"{B}.fit": b"not a track"})
         self.assertEqual(self.run_tool(), 1)
         self.run_tool()
         self.assertEqual(len(self.sent), 1)
-        self.assertIn("запись оборвана", self.sent[0][1])
+        self.assertIn("cut short", self.sent[0][1])
         with mock.patch.object(launchd, "loaded", lambda: True):
             self.run_tool("status")
-        self.assertIn("запись оборвана", self.out)
-        self.assertIn("не читается", self.out)
+        self.assertIn("cut short", self.out)
+        self.assertIn("cannot be read", self.out)
 
     def test_notification_that_failed_is_repeated(self):
         self.connect({f"{A}.fit": activity(DENSE)})
@@ -207,23 +208,23 @@ class Sync(DeviceCase):
         with mock.patch.object(notify, "send", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.run_tool()
         self.run_tool()
-        self.assertEqual(self.sent[0][0], "inReach: новых треков — 1")
+        self.assertEqual(self.sent[0][0], "inReach: new tracks: 1")
 
     def test_full_disk_does_not_silence_the_notification(self):
         self.connect({f"{A}.fit": activity(DENSE)})
         with mock.patch.object(cli.os, "replace", side_effect=OSError(28, "No space left on device")):
             self.assertEqual(self.run_tool(), 1)
-        self.assertIn("копирование прервано", self.sent[0][1])
+        self.assertIn("copying was interrupted", self.sent[0][1])
         with mock.patch.object(cli, "save_state", lambda *a: False):
             self.assertEqual(self.run_tool(), 1)
-        self.assertEqual(self.sent[1][0], "inReach: новых треков — 1")
-        self.assertIn("состояние не записано", self.sent[1][1])
+        self.assertEqual(self.sent[1][0], "inReach: new tracks: 1")
+        self.assertIn("the state was not saved", self.sent[1][1])
 
     def test_log_that_cannot_be_written_does_not_silence_the_notification(self):
         self.connect({f"{A}.fit": activity(DENSE)})
         with mock.patch("builtins.print", side_effect=OSError(28, "No space left on device")):
             self.assertEqual(self.run_tool(), 0)
-        self.assertEqual(self.sent[0][0], "inReach: новых треков — 1")
+        self.assertEqual(self.sent[0][0], "inReach: new tracks: 1")
 
     def test_run_stopped_by_hand_does_not_clear_the_last_refusal(self):
         self.connect({f"{A}.fit": activity(DENSE)})
@@ -232,7 +233,7 @@ class Sync(DeviceCase):
         before = cli.load_state(self.cfg)
         with mock.patch.object(sync, "pull", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             self.run_tool()
-        self.assertEqual(cli.load_state(self.cfg)["problems"], [notify.NO_ACCESS])
+        self.assertEqual(cli.load_state(self.cfg)["problems"], [t("no_access")])
         self.assertEqual(cli.load_state(self.cfg)["last_run"], before["last_run"])
 
     def test_refusal_is_in_status_until_it_is_gone(self):
@@ -252,22 +253,22 @@ class Sync(DeviceCase):
 
         with mock.patch.object(sync.os, "listdir", refuse):
             self.run_tool()
-            self.assertIn(notify.NO_ACCESS, status())
+            self.assertIn(t("no_access"), status())
             self.shown = True
             self.run_tool()
             # asked by hand again, with the refusal already announced: the reason, not "nothing new"
             self.run_tool("run")
-            self.assertIn(notify.NO_ACCESS, self.out)
-            self.assertNotIn("новых треков нет", self.out)
+            self.assertIn(t("no_access"), self.out)
+            self.assertNotIn("no new tracks", self.out)
         self.run_tool()
-        self.assertNotIn(notify.NO_ACCESS, status())
+        self.assertNotIn(t("no_access"), status())
 
     def test_gpx_that_was_not_written(self):
         self.connect({f"{A}.fit": activity(DENSE)})
         with mock.patch.object(sync, "convert", side_effect=OSError(28, "No space left on device")):
             self.assertEqual(self.run_tool(), 1)
-        self.assertEqual(self.sent[0][0], "inReach: новых треков — 1")
-        self.assertIn("GPX не записан", self.sent[0][1])
+        self.assertEqual(self.sent[0][0], "inReach: new tracks: 1")
+        self.assertIn("the GPX was not written", self.sent[0][1])
         self.assertEqual(self.run_tool(), 0)
         self.assertIn(f"{A}.gpx", self.files())
 
@@ -288,19 +289,19 @@ class Sync(DeviceCase):
         self.connect({f"{A}.fit": activity(list(range(0, 12000, 600)))})
         self.run_tool()
         lines = self.sent[0][1].split("\n")
-        self.assertEqual(lines[1], "⚠️ Редкий трек: 100% пути — прямые линии между точками")
+        self.assertEqual(lines[1], "⚠️ Sparse track: 100% of the way is straight lines between points")
 
     def test_many_tracks_fit_in_one_line(self):
         names = [f"2023-11-{d:02}-10-00-00.fit" for d in range(1, 6)]
         self.connect({n: activity(DENSE, metres=1000) for n in names})
         self.run_tool()
-        self.assertEqual(self.sent[0], ("inReach: новых треков — 5", "01.11.2023 – 05.11.2023, всего 5,0 км"))
+        self.assertEqual(self.sent[0], ("inReach: new tracks: 5", "2023-11-01 – 2023-11-05, 5.0 km in all"))
 
     def test_recording_without_positions(self):
         self.connect({f"{A}.fit": activity([])})
         self.run_tool()
         self.assertEqual(self.files(), [f"fit/{A}.fit"])
-        self.assertIn("без координат", self.sent[0][1])
+        self.assertIn("no positions", self.sent[0][1])
 
     def test_convert_and_status(self):
         self.connect({f"{A}.fit": activity([0, 5, 90000])})
@@ -310,9 +311,9 @@ class Sync(DeviceCase):
         self.assertEqual((self.cfg.tracks / f"{A}.gpx").read_text().count("<trkseg>"), 2)
         with mock.patch.object(launchd, "loaded", lambda: False):
             self.assertEqual(self.run_tool("status"), 1)
-        self.assertIn("не установлен", self.out)
-        self.assertIn("прибор:   подключён", self.out)
-        self.assertIn("частей 2", self.out)
+        self.assertIn("not installed", self.out)
+        self.assertIn("device:      connected", self.out)
+        self.assertIn("parts 2", self.out)
 
     def test_output_holds_no_position(self):
         self.connect({f"{A}.fit": activity(DENSE)})
