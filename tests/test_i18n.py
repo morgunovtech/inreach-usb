@@ -58,6 +58,39 @@ class Choice(DeviceCase):
         self.assertIn("агент:    ", self.tool("status"))
         self.assertIn("agent installed", self.tool("install", "--lang", "en"))
 
+    def test_a_problem_said_in_one_language_is_known_in_the_other(self):
+        device = self.connect({"2023-11-14-22-13-20.fit": activity([0, 5, 10])})
+        real = cli.sync.os.listdir
+
+        def refuse(path):
+            if path == device:
+                raise PermissionError(1, "no")
+            return real(path)
+
+        with mock.patch.object(cli.sync.os, "listdir", refuse):
+            self.tool("run", "--quiet")
+            self.tool("install", "--lang", "ru")
+            self.assertIn("Нет доступа к диску прибора", self.tool("status"))
+            self.tool("run", "--quiet")
+        self.assertEqual(len(self.sent), 1)
+
+    def test_every_kept_problem_is_retold_both_ways(self):
+        values = {"name": "2023-11-14-22-13-20", "why": "No space left on device"}
+        for key in i18n.PROBLEMS:
+            with self.subTest(key):
+                en, ru = (text.format(**values) for text in i18n.TEXTS[key])
+                i18n.use("ru")
+                self.assertEqual((i18n.retell(en), i18n.retell(ru)), (ru, ru))
+                i18n.use("en")
+                self.assertEqual((i18n.retell(en), i18n.retell(ru)), (en, en))
+        self.assertEqual(i18n.retell("something else"), "something else")
+
+    def test_a_file_that_is_no_recording_is_named_in_russian(self):
+        i18n.save(self.cfg, "ru")
+        self.connect({"2023-11-14-22-13-20.fit": b"not a track"})
+        self.tool("run", "--quiet")
+        self.assertIn("не читается: не файл FIT", self.tool("status"))
+
     def test_russian_sums_up_many_tracks_as_before(self):
         i18n.save(self.cfg, "ru")
         self.connect(

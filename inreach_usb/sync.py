@@ -68,7 +68,7 @@ def pull(cfg: Config, activities: Path, result: Result) -> None:
             if copy(activities / name, target, made_before):
                 result.copied[stem] = CHANGED if existed else NEW
         except CopyError as e:
-            result.problems.append(f"{stem}: {e}")
+            result.problems.append(str(e))
             continue
         if made_before.exists():
             continue
@@ -91,7 +91,7 @@ def copy(source: Path, target: Path, derived: Path) -> bool:
     if old == data:
         return False
     if old is not None and _complete(old) and not _complete(data):
-        raise CopyError(t("damaged_on_device"))
+        raise CopyError(t("damaged_on_device", name=target.stem))
     modified = source.stat().st_mtime
     temporary = target.with_name(f".{target.name}.tmp")
     try:
@@ -101,7 +101,7 @@ def copy(source: Path, target: Path, derived: Path) -> bool:
             os.fsync(fh.fileno())
         # the copy against the device once more: a file read differently twice is not a copy
         if temporary.read_bytes() != source.read_bytes():
-            raise CopyError(t("copy_differs"))
+            raise CopyError(t("copy_differs", name=target.stem))
         os.utime(temporary, (modified, modified))
         if old is not None:
             derived.unlink(missing_ok=True)

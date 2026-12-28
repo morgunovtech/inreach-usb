@@ -19,7 +19,7 @@ None: the LaunchAgent `tech.morgunov.inreach-usb` runs `bin/inreach-usb run` fro
 - A good copy is never lost: a changed recording moves the old copy to `fit/replaced/`, a damaged one does not replace it.
 - macOS ties the access to removable disks to the Python binary of one Homebrew version, whatever starts it (checked in the `tccd` log, 2026-12-19): after a Python update it asks again. A refusal must stay visible to the owner (the text `no_access`).
 - A change in `fit.py` or `track.py` that affects the GPX: run `inreach-usb convert` after the merge.
-- What a person sees (notifications, command output) is in `inreach_usb/i18n.py`, English and Russian under one key; no such text anywhere else. English is the default, `install --lang ru` keeps Russian (this Mac's choice). README.md and README.ru.md say the same. Code and comments are in English.
+- What a person sees (notifications, command output) is in `inreach_usb/i18n.py`, English and Russian under one key; no such text anywhere else. A problem kept in `state.json` is listed in `PROBLEMS` there, so that it is shown in the present language. English is the default, `install --lang ru` keeps Russian (this Mac's choice). README.md and README.ru.md say the same. Code and comments are in English.
 
 ## Outside the repo
 

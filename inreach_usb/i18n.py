@@ -1,10 +1,13 @@
-"""Every text a person sees, in English and in Russian under the same key.
+"""Every text of this tool that a person sees, in English and in Russian under the same key.
+What macOS answers (the reason of a file error, a refusal of launchctl) is passed on as it is.
 
 English unless `inreach-usb install --lang ru` was run: the choice is one word in the file
 `lang` of the state folder.
 """
 
 from __future__ import annotations
+
+import re
 
 from .config import Config
 
@@ -48,12 +51,12 @@ TEXTS: dict[str, tuple[str, str]] = {
     ),
     "gpx_not_written": ("{name}: the GPX was not written ({why})", "{name}: GPX не записан ({why})"),
     "damaged_on_device": (
-        "the recording on the device is damaged now, the earlier copy is kept",
-        "на приборе запись теперь повреждена, оставлена прежняя копия",
+        "{name}: the recording on the device is damaged now, the earlier copy is kept",
+        "{name}: на приборе запись теперь повреждена, оставлена прежняя копия",
     ),
     "copy_differs": (
-        "the copy did not match the original, connect the device again",
-        "копия не совпала с оригиналом, подключите прибор ещё раз",
+        "{name}: the copy did not match the original, connect the device again",
+        "{name}: копия не совпала с оригиналом, подключите прибор ещё раз",
     ),
     # the log
     "folder_not_opened": ("the folder with the tracks did not open", "папка с треками не открылась"),
@@ -62,6 +65,7 @@ TEXTS: dict[str, tuple[str, str]] = {
         "уведомление не показано, повторю при следующем запуске",
     ),
     # the commands
+    "about": ("New tracks from a Garmin inReach over USB, as GPX", "Новые треки с Garmin inReach по USB, в GPX"),
     "help_run": (
         "copy new tracks from the connected device (what the LaunchAgent runs)",
         "забрать новые треки с подключённого прибора (это запускает LaunchAgent)",
@@ -98,6 +102,7 @@ TEXTS: dict[str, tuple[str, str]] = {
     "last_run": ("last run:    {at}", "проверял: {at}"),
     "never": ("never", "ещё ни разу"),
     "unreadable": ("cannot be read", "не читается"),
+    "not_fit": ("not a FIT file", "не файл FIT"),
     "broken": ("the recording is cut short", "запись оборвана"),
     "sparse_share": ("  ⚠️ sparse, {share} of the way in straight lines", "  ⚠️ редкий, {share} пути прямыми"),
     "track_line": ("{name}  {km}  points {points}, parts {parts}", "{name}  {km}  точек {points}, частей {parts}"),
@@ -105,6 +110,17 @@ TEXTS: dict[str, tuple[str, str]] = {
     "removed": ("agent removed, the tracks are left in place", "агент убран, треки остались"),
     "was_not_installed": ("the agent was not installed", "агент не был установлен"),
 }
+
+# what state.json keeps as it was said, until the next connection
+PROBLEMS = (
+    "no_access",
+    "interrupted",
+    "not_a_track",
+    "broken_gpx",
+    "gpx_not_written",
+    "damaged_on_device",
+    "copy_differs",
+)
 
 _index = 0
 
@@ -120,6 +136,16 @@ def current() -> str:
 
 def t(key: str, **values: object) -> str:
     return TEXTS[key][_index].format(**values)
+
+
+def retell(said: str) -> str:
+    """A problem said earlier, perhaps in the other language, in the present one."""
+    for key in PROBLEMS:
+        for text in TEXTS[key]:
+            pattern = re.sub(r"\\{(\w+)\\}", r"(?P<\1>.+)", re.escape(text))
+            if found := re.fullmatch(pattern, said):
+                return t(key, **found.groupdict())
+    return said
 
 
 def saved(cfg: Config) -> str:

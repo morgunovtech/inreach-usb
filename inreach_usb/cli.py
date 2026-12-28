@@ -19,7 +19,7 @@ from .track import Track
 def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     cfg = cfg or Config()
     i18n.use(i18n.saved(cfg))
-    parser = argparse.ArgumentParser(prog="inreach-usb", description=__doc__)
+    parser = argparse.ArgumentParser(prog="inreach-usb", description=t("about"))
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help=t("help_run"))
@@ -82,7 +82,7 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
     title, text = notify.summary(new, changed, problems)
     said = state.get("said", {})
     same = bool(connection) and said.get("connection") == connection
-    known = said.get("problems", []) if same else []
+    known = [i18n.retell(p) for p in said.get("problems", [])] if same else []
     # launchd calls on every mount of any disk: with nothing new to say, speak once per connection
     if state["unsaid"] or not same or not set(problems) <= set(known):
         log(title.removeprefix(f"{notify.TITLE}: ") + "".join(f"; {p}" for p in problems))
@@ -140,7 +140,7 @@ def cmd_status(cfg: Config) -> int:
     print(t("last_copy", at=state.get("last_copy", t("never"))))
     print(t("last_run", at=state.get("last_run", t("never"))))
     for problem in state.get("problems", []):
-        print(f"⚠️  {problem}")
+        print(f"⚠️  {i18n.retell(problem)}")
     return 0 if agent else 1
 
 
