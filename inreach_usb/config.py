@@ -1,4 +1,4 @@
-"""Where everything is. No settings file: the tests pass their own folders."""
+"""Where everything is. The one setting is the language (i18n.py); the tests pass their own folders."""
 
 from __future__ import annotations
 
@@ -22,6 +22,10 @@ class Config:
     @property
     def state_dir(self) -> Path:
         return self.home / "Library/Application Support/inreach-usb"
+
+    @property
+    def lang_file(self) -> Path:
+        return self.state_dir / "lang"
 
     @property
     def log(self) -> Path:

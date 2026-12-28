@@ -10,38 +10,38 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, fit, launchd, notify, sync, track
+from . import __version__, fit, i18n, launchd, notify, sync, track
 from .config import Config
+from .i18n import t
 from .track import Track
-
-BROKEN, UNREADABLE = "запись оборвана", "не читается"
-NOT_SAVED = "состояние не записано: проверьте, есть ли место на диске Mac"
 
 
 def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="inreach-usb", description=__doc__)
+    cfg = cfg or Config()
+    i18n.use(i18n.saved(cfg))
+    parser = argparse.ArgumentParser(prog="inreach-usb", description=t("about"))
     parser.add_argument("--version", action="version", version=__version__)
     commands = parser.add_subparsers(dest="command", required=True)
-    run = commands.add_parser("run", help="забрать новые треки с подключённого прибора (это запускает LaunchAgent)")
-    run.add_argument("--quiet", action="store_true", help="молчать, если прибора нет или нового нет")
-    commands.add_parser("status", help="стоит ли агент, подключён ли прибор, что в папке")
-    commands.add_parser("convert", help="пересобрать все GPX из fit/ (после правки перевода)")
-    commands.add_parser("install", help="поставить LaunchAgent и команду в ~/.local/bin")
-    commands.add_parser("uninstall", help="убрать их; треки остаются")
+    run = commands.add_parser("run", help=t("help_run"))
+    run.add_argument("--quiet", action="store_true", help=t("help_quiet"))
+    commands.add_parser("status", help=t("help_status"))
+    commands.add_parser("convert", help=t("help_convert"))
+    install = commands.add_parser("install", help=t("help_install"))
+    install.add_argument("--lang", choices=i18n.LANGUAGES, help=t("help_lang"))
+    commands.add_parser("uninstall", help=t("help_uninstall"))
     args = parser.parse_args(argv)
-    cfg = cfg or Config()
     if args.command == "run":
         return cmd_run(cfg, args.quiet)
-    return {"status": cmd_status, "convert": cmd_convert, "install": cmd_install, "uninstall": cmd_uninstall}[
-        args.command
-    ](cfg)
+    if args.command == "install":
+        return cmd_install(cfg, args.lang)
+    return {"status": cmd_status, "convert": cmd_convert, "uninstall": cmd_uninstall}[args.command](cfg)
 
 
 def cmd_run(cfg: Config, quiet: bool = False) -> int:
     device = sync.find_device(cfg)
     if device is None:
         if not quiet:
-            print("прибор не подключён (нет /Volumes/GARMIN/GARMIN/Activities)")
+            print(t("no_device"))
         return 0
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     with (cfg.state_dir / "lock").open("w") as lock:
@@ -61,10 +61,10 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
         finished = True
     except PermissionError:
         finished = True
-        result.problems.insert(0, notify.NO_ACCESS)
+        result.problems.insert(0, t("no_access"))
     except OSError as e:
         finished = True
-        result.problems.insert(0, f"копирование прервано ({e.strerror}), подключите прибор ещё раз")
+        result.problems.insert(0, t("interrupted", why=e.strerror))
     finally:  # before anything is shown: a run stopped from here on loses neither a copy nor a refusal
         state["unsaid"] = {**state.get("unsaid", {}), **result.copied}
         at = datetime.now().isoformat(timespec="seconds")
@@ -73,16 +73,16 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
         if finished:  # a run stopped by hand has checked nothing: what the last one found still stands
             state |= {"problems": list(result.problems), "last_run": at}
         if not save_state(cfg, state):
-            result.problems.append(NOT_SAVED)
+            result.problems.append(t("not_saved"))
     arrived = [stem for stem, kind in result.copied.items() if kind == sync.NEW]
     if arrived and not notify.reveal(cfg.tracks / f"{max(arrived)}.gpx"):  # names are dates: the newest
-        log("папка с треками не открылась")
+        log(t("folder_not_opened"))
     new, changed, wrong = describe(cfg, state["unsaid"])
     problems = result.problems + wrong
     title, text = notify.summary(new, changed, problems)
     said = state.get("said", {})
     same = bool(connection) and said.get("connection") == connection
-    known = said.get("problems", []) if same else []
+    known = [i18n.retell(p) for p in said.get("problems", [])] if same else []
     # launchd calls on every mount of any disk: with nothing new to say, speak once per connection
     if state["unsaid"] or not same or not set(problems) <= set(known):
         log(title.removeprefix(f"{notify.TITLE}: ") + "".join(f"; {p}" for p in problems))
@@ -91,7 +91,7 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
             state["said"] = {"connection": connection, "problems": list(dict.fromkeys([*known, *problems]))}
             save_state(cfg, state)
         else:
-            log("уведомление не показано, повторю при следующем запуске")
+            log(t("not_shown"))
     if not quiet:
         print(f"{title}\n{text}")
     return 1 if problems else 0
@@ -113,34 +113,34 @@ def describe(cfg: Config, copied: dict[str, str]) -> tuple[list[Track], list[Tra
         try:
             made = track.build(stem, fit.read((cfg.originals / f"{stem}.fit").read_bytes()))
         except fit.FitError:
-            problems.append(f"{stem}: не похож на трек, GPX не сделан")
+            problems.append(t("not_a_track", name=stem))
             continue
         except OSError:  # the owner has removed the copy before it was announced
             continue
         (new if kind == sync.NEW else changed).append(made)
         if not made.complete:
-            problems.append(f"{stem}: {BROKEN}, в GPX то, что прочиталось")
+            problems.append(t("broken_gpx", name=stem))
     return new, changed, problems
 
 
 def cmd_status(cfg: Config) -> int:
     state = load_state(cfg)
     agent = launchd.plist_path(cfg).exists() and launchd.loaded()
-    print(f"агент:    {'работает' if agent else 'не установлен (inreach-usb install)'}")
-    print(f"прибор:   {'подключён' if sync.find_device(cfg) else 'не подключён'}")
+    print(t("agent_on" if agent else "agent_off"))
+    print(t("device_on" if sync.find_device(cfg) else "device_off"))
     originals = sorted(cfg.originals.glob("*.fit"))
-    print(f"треки:    {len(originals)} в {cfg.tracks}")
+    print(t("tracks", n=len(originals), folder=cfg.tracks))
     for i, path in enumerate(originals):
         line = _line(path)
-        if i >= len(originals) - 5 or BROKEN in line or UNREADABLE in line:
+        if i >= len(originals) - 5 or t("broken") in line or t("unreadable") in line:
             print(f"          {line}")
     missing = [p.stem for p in originals if not (cfg.tracks / f"{p.stem}.gpx").exists()]
     if missing:
-        print(f"без GPX:  {', '.join(missing)}")
-    print(f"забирал:  {state.get('last_copy', 'ещё ни разу')}")
-    print(f"проверял: {state.get('last_run', 'ещё ни разу')}")
+        print(t("without_gpx", names=", ".join(missing)))
+    print(t("last_copy", at=state.get("last_copy", t("never"))))
+    print(t("last_run", at=state.get("last_run", t("never"))))
     for problem in state.get("problems", []):
-        print(f"⚠️  {problem}")
+        print(f"⚠️  {i18n.retell(problem)}")
     return 0 if agent else 1
 
 
@@ -148,10 +148,13 @@ def _line(path: Path) -> str:
     try:
         made = track.build(path.stem, fit.read(path.read_bytes()))
     except (OSError, fit.FitError) as e:
-        return f"{path.stem}  {UNREADABLE}: {e}"
-    sparse = f"  ⚠️ редкий, {made.sparse_share:.0%} пути прямыми" if made.sparse else ""
-    broken = "" if made.complete else f"  ⚠️ {BROKEN}"
-    return f"{made.name}  {notify.km(made.metres):>9}  точек {made.points}, частей {len(made.segments)}{sparse}{broken}"
+        return f"{path.stem}  {t('unreadable')}: {e}"
+    sparse = t("sparse_share", share=f"{made.sparse_share:.0%}") if made.sparse else ""
+    broken = "" if made.complete else f"  ⚠️ {t('broken')}"
+    line = t(
+        "track_line", name=made.name, km=f"{notify.km(made.metres):>9}", points=made.points, parts=len(made.segments)
+    )
+    return line + sparse + broken
 
 
 def cmd_convert(cfg: Config) -> int:
@@ -161,20 +164,23 @@ def cmd_convert(cfg: Config) -> int:
             sync.convert(cfg, path)
         except (OSError, fit.FitError) as e:
             bad += 1
-            print(f"{path.stem}  {UNREADABLE}: {e}")
+            print(f"{path.stem}  {t('unreadable')}: {e}")
         else:
             print(_line(path))
     return 1 if bad else 0
 
 
-def cmd_install(cfg: Config) -> int:
+def cmd_install(cfg: Config, lang: str | None = None) -> int:
+    if lang:
+        i18n.save(cfg, lang)
+        i18n.use(lang)
     launchd.install(cfg)
-    print(f"агент поставлен: {launchd.plist_path(cfg)}")
+    print(t("installed", path=launchd.plist_path(cfg)))
     return 0
 
 
 def cmd_uninstall(cfg: Config) -> int:
-    print("агент убран, треки остались" if launchd.uninstall(cfg) else "агент не был установлен")
+    print(t("removed" if launchd.uninstall(cfg) else "was_not_installed"))
     return 0
 
 

@@ -1,90 +1,96 @@
 # inreach-usb
 
-Треки с Garmin inReach Mini 2 без приложений Garmin: подключил прибор по USB, и новые записи сами появились в `~/inReach-tracks` в GPX, папка открылась в Finder, а на экране — уведомление, сколько их, за какие даты и сколько километров. Только стандартная библиотека Python 3.12+, без зависимостей.
+Copies new tracks from a Garmin inReach over USB to the Mac and converts them to GPX. Plug the device in: the new recordings appear in `~/inReach-tracks`, the folder opens in Finder, and a notification says how many there are, their dates and kilometres. No Garmin apps, no account, nothing is sent anywhere.
 
-## Что нужно на приборе
+**Status:** v0.2.0, in the author's own use with an inReach Mini 2 since December 2026 · **License:** [MIT](LICENSE) · **Русская версия:** [README.ru.md](README.ru.md)
 
-Режим USB — **Mass Storage** (в настройках прибора: USB Mode). Тогда на Mac появляется диск `GARMIN`, записи лежат в `GARMIN/Activities/ГГГГ-ММ-ДД-чч-мм-сс.fit`. В режиме Garmin диска нет, и забирать нечего.
+Python 3.12+ and its standard library only. The tool reads the device and never writes to it.
 
-## Что происходит при подключении
+## What you need
 
-1. LaunchAgent `tech.morgunov.inreach-usb` срабатывает, когда на Mac появляется любой диск (`StartOnMount`), и при входе в систему. Нет `/Volumes/GARMIN/GARMIN/Activities` — сразу выходит.
-2. Копирует в `~/inReach-tracks/fit` записи, которых там нет или которые изменились. Копия сверяется с оригиналом побайтно и только потом встаёт на место.
-3. Переводит каждую в `~/inReach-tracks/<имя>.gpx`. Пауза длиннее 30 минут делит трек на части (`<trkseg>`): концы паузы не соединяются прямой.
-4. Есть новый трек — открывает `~/inReach-tracks` в Finder и выделяет самый свежий.
-5. Показывает уведомление. Нового нет — так и говорит, один раз за подключение. Приходит от имени «Редактора скриптов» (Script Editor). Если включён режим «Не беспокоить», баннера не будет, уведомление сразу ляжет в Центр уведомлений; чтобы видеть баннер, добавьте Script Editor в разрешённые приложения этого режима (Системные настройки → Фокусирование).
+- A Mac with Python 3.12 or newer (`brew install python`).
+- A Garmin inReach that shows up as a disk: on the device set the USB mode to **Mass Storage** (USB Mode). The Mac then has a disk called `GARMIN` with recordings in `GARMIN/Activities/YYYY-MM-DD-hh-mm-ss.fit`. In the Garmin mode there is no disk and nothing to copy. Tested with the inReach Mini 2 only.
 
-С прибора инструмент только читает: ничего не пишет и не удаляет. Сама macOS при подключении любого диска заводит на нём служебную папку `.fseventsd`, это делает система, а не инструмент.
-
-- **Дубли.** Списка «уже забрано» нет: сравнивается содержимое. Повторное подключение ничего не добавляет. Удалённое с прибора в папке остаётся; удалённое из папки, но не с прибора — вернётся.
-- **Запись выросла** (продолжили старую): копия и GPX обновляются, прежняя копия уходит в `fit/replaced/`.
-- **Запись на приборе повредилась**, а копия целая: остаётся копия, в уведомлении — предупреждение.
-- **Редкий трек.** Прибор может писать точку раз в несколько минут, тогда на карте вместо дороги прямые. Если на точки реже раза в минуту пришлось 25% пути и больше, в уведомлении отдельная строка «⚠️ Редкий трек»: стоит проверить интервал записи в приборе. Паузы и стоянки не считаются.
-- **Километры** — те, что посчитал сам прибор; нет его сводки — сумма по точкам.
-
-## Где треки и чем их открыть
-
-Всё лежит в `~/inReach-tracks` (в Finder: Переход → Переход к папке, ⇧⌘G). Файлы `.gpx` — для просмотра, имя — дата и время начала; в `fit/` — исходные записи прибора, их открывать не нужно.
-
-Своей программы для GPX в macOS нет. Подойдут:
-
-- **[gpx.studio](https://gpx.studio/app)** — сайт, ставить ничего не нужно: перетащить файлы `.gpx` в окно. Показывает карту, профиль высоты и части трека. Файлы, по описанию сайта, остаются в браузере.
-- **Google Earth Pro** — программа, `brew install --cask google-earth-pro`, затем «Файл → Открыть».
-
-Обе загружают карту из интернета, поэтому её поставщик видит, какую местность смотрят.
-
-## Установка
+## Install
 
 ```bash
-gh repo clone morgunovtech/inreach-usb ~/inreach-usb
+git clone https://github.com/morgunovtech/inreach-usb.git ~/inreach-usb
 ```
 
 ```bash
 ~/inreach-usb/bin/inreach-usb install
 ```
 
-При первом подключении macOS спросит, пустить ли `python3…` к файлам на съёмном томе: разрешить. Разрешение привязано к версии Python, поэтому после обновления Python из Homebrew вопрос появится ещё раз; пока на него не ответили, треки ждут. Отказали случайно — Системные настройки → Конфиденциальность и безопасность → Файлы и папки.
+`install --lang ru` switches the notifications and commands to Russian, `--lang en` back; the choice is kept.
 
-## Команды
+At the first connection macOS asks whether `python3…` may use files on a removable volume: allow it. The permission belongs to one version of Python, so after a Homebrew update of Python the question comes again, and until it is answered the tracks wait. Refused by accident: System Settings → Privacy & Security → Files & Folders.
+
+The folder of the clone cannot be `~/inreach-tracks`: a Mac's disk ignores case, and that is the same folder as `~/inReach-tracks`.
+
+## What happens when you connect the device
+
+1. The LaunchAgent `tech.morgunov.inreach-usb` starts whenever a disk appears on the Mac (`StartOnMount`) and at login. No `/Volumes/GARMIN/GARMIN/Activities` — it leaves at once.
+2. It copies into `~/inReach-tracks/fit` the recordings that are not there or have changed. A copy is compared with the original byte by byte before it takes its place.
+3. It converts each into `~/inReach-tracks/<name>.gpx`. A pause longer than 30 minutes splits the track into parts (`<trkseg>`): the two ends of a pause are not joined by a straight line.
+4. With a new track it opens `~/inReach-tracks` in Finder and selects the newest.
+5. It shows a notification; when there is nothing new it says so, once per connection. The notification comes from Script Editor. Under Do Not Disturb it goes straight to Notification Center; to see the banner, allow Script Editor in that Focus (System Settings → Focus).
+
+macOS itself puts a service folder `.fseventsd` on any disk it mounts; that is the system, not this tool.
+
+- **Duplicates.** There is no list of what was copied: contents are compared. Connecting again adds nothing. What you delete from the device stays in the folder; what you delete from the folder but not from the device comes back.
+- **A recording has grown:** the copy and the GPX are replaced, the earlier copy goes to `fit/replaced/`.
+- **A recording on the device is damaged now** and the copy is whole: the copy stays, the notification warns you.
+- **A sparse track.** The device may write a point only every few minutes, and the map then shows straight lines instead of the road. When 25 % of the way or more lies between points over a minute apart, the notification has a line of its own, “⚠️ Sparse track”: check the recording interval on the device. Pauses and stops do not count.
+- **Kilometres** are the device's own; without its summary, the sum over the points.
+
+## Where the tracks are and how to open them
+
+Everything is in `~/inReach-tracks` (Finder: Go → Go to Folder, ⇧⌘G). The `.gpx` files are for viewing, named by the date and time of the start; `fit/` holds the device's own recordings.
+
+macOS has no app of its own for GPX. These work:
+
+- **[gpx.studio](https://gpx.studio/app)** — a website, nothing to install: drag the `.gpx` files into the window. It shows the map, the elevation profile and the parts of a track. By the site's own description the files stay in the browser.
+- **Google Earth Pro** — an app, `brew install --cask google-earth-pro`, then File → Open.
+
+Both load the map from the internet, so its provider sees which area you look at.
+
+## Commands
 
 ```bash
-inreach-usb status      # стоит ли агент, подключён ли прибор, последние треки
-inreach-usb run         # забрать сейчас, не дожидаясь подключения
-inreach-usb convert     # пересобрать все GPX из fit/ после правки перевода
-inreach-usb install     # поставить агент и команду заново (после правки launchd.py)
-inreach-usb uninstall   # убрать агент и команду; треки остаются
+inreach-usb status      # is the agent installed, is the device connected, the last tracks
+inreach-usb run         # copy now, without waiting for a connection
+inreach-usb convert     # make every GPX again from fit/
+inreach-usb install     # install the agent and the command (again after a change in launchd.py)
+inreach-usb uninstall   # remove the agent and the command; the tracks stay
 ```
 
-Журнал — `~/Library/Logs/inreach-usb.log`: числа и имена файлов, без координат.
+The log is `~/Library/Logs/inreach-usb.log`: numbers and file names, no positions.
 
-## Проверка
+**Updating:** the agent runs from the clone, so `git -C ~/inreach-usb pull` is the update; nothing updates by itself.
+
+## Privacy
+
+Tracks are personal movements. They stay in `~/inReach-tracks` on this Mac, are sent nowhere and never get into the repository; the positions in the tests are made up.
+
+## Checks
 
 ```bash
 ruff check . && ruff format --check . && python3 -m unittest discover -s tests -t .
 ```
 
-## Приватность
+## What it creates outside the repo
 
-Треки — личные перемещения. Они лежат только в `~/inReach-tracks` на этом Mac, никуда не отправляются и не попадают в репозиторий; в тестах координаты выдуманные.
-
-## Деплой
-
-Деплоя нет: LaunchAgent запускает `bin/inreach-usb` из этого клона (`~/inreach-usb`, ветка `main`). После `git pull` перезапускать ничего не нужно, если не менялся `launchd.py` (тогда — `inreach-usb install`). Работает ли: `inreach-usb status`.
-
-Папка клона не может называться `~/inreach-tracks`: диск Mac не различает регистр, и это та же папка, что `~/inReach-tracks`.
-
-## Что проект создаёт снаружи
-
-| Ресурс | Где | Как удалить |
+| What | Where | How to remove |
 |---|---|---|
-| LaunchAgent `tech.morgunov.inreach-usb` | `~/Library/LaunchAgents/tech.morgunov.inreach-usb.plist` | `inreach-usb uninstall` |
-| Ссылка на команду | `~/.local/bin/inreach-usb` | `inreach-usb uninstall` |
-| Состояние и журнал | `~/Library/Application Support/inreach-usb/`, `~/Library/Logs/inreach-usb.log` | удалить |
-| Доступ к съёмным томам, если macOS его спросила | Системные настройки → Конфиденциальность и безопасность → Файлы и папки | выключить |
-| Треки | `~/inReach-tracks` | удалить папку (это и есть все копии) |
+| The LaunchAgent `tech.morgunov.inreach-usb` | `~/Library/LaunchAgents/tech.morgunov.inreach-usb.plist` | `inreach-usb uninstall` |
+| The link to the command | `~/.local/bin/inreach-usb` | `inreach-usb uninstall` |
+| State, the choice of language and the log | `~/Library/Application Support/inreach-usb/`, `~/Library/Logs/inreach-usb.log` | delete |
+| Access to removable volumes, when macOS asked for it | System Settings → Privacy & Security → Files & Folders | switch off |
+| The tracks | `~/inReach-tracks` | delete the folder (these are all the copies) |
 
-## Как удалить проект полностью
+Then delete the clone.
 
-1. `inreach-usb uninstall`, затем пройти таблицу выше.
-2. Удалить репозиторий на GitHub и локальную копию в `~`.
-3. Убрать проект из `~/PROJECTS.md` и `~/CLAUDE.md`, запустить `projects-map --update ~/PROJECTS.md`.
+Not affiliated with Garmin. Garmin and inReach are trademarks of Garmin Ltd.
+
+---
+Built by [Semyon Morgunov](https://s.morgunov.tech) with Claude Code as pair programmer.

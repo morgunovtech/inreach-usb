@@ -10,6 +10,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
+from .i18n import t
+
 EPOCH = 631065600  # FIT counts seconds from 1989-12-31 UTC
 RECORD, SESSION = 20, 18
 TIMESTAMP = 253
@@ -65,7 +67,7 @@ def crc16(data: bytes) -> int:
 
 def read(data: bytes) -> Activity:
     if len(data) < 12 or data[8:12] != b".FIT" or data[0] < 12:
-        raise FitError("not a FIT file")
+        raise FitError(t("not_fit"))
     start, size = data[0], struct.unpack("<I", data[4:8])[0]
     end = start + size
     # size 0: the device has not closed the recording yet
