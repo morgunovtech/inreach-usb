@@ -95,6 +95,7 @@ ruff check . && ruff format --check . && python3 -m unittest discover -s tests -
 | State, the choice of language and the log | `~/Library/Application Support/inreach-usb/`, `~/Library/Logs/inreach-usb.log` | delete |
 | Access to removable volumes, when macOS asked for it | System Settings → Privacy & Security → Files & Folders | switch off |
 | The tracks | `~/inReach-tracks` | delete the folder (these are all the copies) |
+| SonarQube Cloud: the project `morgunovtech_inreach-tracks` (automatic analysis, no token here) and its GitHub App on this repository | sonarcloud.io; GitHub → Settings → Applications | delete the project on sonarcloud.io, remove the repository from the app's installation |
 
 Then delete the clone.
 
