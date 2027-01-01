@@ -80,8 +80,11 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
     def queue(stem: str, kind: str, digest: str) -> None:
         """For Telegram, before the copy is in place: a run that stops after that will not find the track new again."""
         waiting = state.get("unsent", {})
-        kind = waiting.get(stem, {}).get("kind", kind)  # one that never went is still new
-        state["unsent"] = {**waiting, stem: {"kind": kind, "digest": digest}}
+        old = waiting.get(stem)
+        entry = {"kind": kind, "digest": digest}
+        if old:  # one that never went is still new, and goes as it was when the new copy does not take its place
+            entry = {"kind": old["kind"], "digest": digest, "before": [*old.get("before", []), old["digest"]]}
+        state["unsent"] = {**waiting, stem: entry}
         if not save_state(cfg, state):
             state["unsent"] = waiting
             raise sync.CopyError(t("not_saved"))
@@ -142,7 +145,8 @@ def _send(cfg: Config, quiet: bool) -> int:
         for stem, queued in sorted(waiting.items()):
             try:
                 data = (cfg.originals / f"{stem}.fit").read_bytes()
-                if sync.digest(data) != queued["digest"]:  # the new copy did not take its place: the next one will
+                if sync.digest(data) not in (queued["digest"], *queued.get("before", [])):
+                    # the new copy did not take its place, and the old one was not waiting: the next run copies again
                     continue
                 made = track.build(stem, fit.read(data))
             except (FileNotFoundError, fit.FitError):  # removed by the owner, or no track at all: that has been said

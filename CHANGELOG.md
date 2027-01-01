@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+
+- A waiting track is sent even when its longer version could not be copied.
+- `telegram on` that fails halfway in the Keychain puts the earlier token back.
+
 ## 0.3.0 — 2027-01-02
 
 - New tracks can also come to your private chat with your own Telegram bot, as GPX files with the date, times and kilometres: `inreach-usb telegram on --chat ID`. Off until you turn it on; `telegram off` and `uninstall` remove the token, which is kept in the macOS Keychain.

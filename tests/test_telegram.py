@@ -5,6 +5,7 @@ import email
 import fcntl
 import io
 import json
+import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
@@ -260,6 +261,21 @@ class Sending(DeviceCase):
         [(_, caption)] = self.files()
         self.assertIn("9.9 km", caption)
 
+    def test_a_failed_replacement_does_not_hold_back_the_version_that_waited(self):
+        self.on()
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(telegram, "API", "http://127.0.0.1:1"):
+            self.tool()
+        self.connect({f"{A}.fit": activity([*DENSE, 100, 105], metres=9900)})
+        with mock.patch.object(cli.sync, "_keep", side_effect=OSError(13, "Permission denied")):
+            self.tool()
+        [(_, first)] = self.files()
+        self.assertNotIn("9.9 km", first)
+        self.tool()
+        self.assertIn("9.9 km", self.files()[1][1])
+        self.tool()
+        self.assertEqual(len(self.files()), 2)
+
     def test_a_copy_that_cannot_be_read_now_waits(self):
         self.on()
         self.connect({f"{A}.fit": activity(DENSE)})
@@ -341,6 +357,38 @@ class Sending(DeviceCase):
                 self.assertEqual(self.tool("telegram", "on", "--chat", "222", typed=other), 1)
             self.assertIn("go on to the same chat as before", self.out)
             self.assertEqual((self.keychain.token, telegram.chat(self.cfg)), (TOKEN, CHAT))
+
+    def test_a_keychain_that_fails_halfway_leaves_the_token_as_it_was(self):
+        other = TOKEN.replace("123456", "654321")
+        for before in (None, TOKEN):
+            if before:
+                self.on()
+            real, written = self.keychain, []
+
+            def security(*args, typed="", real=real, written=written):
+                if args[0] == "-i":
+                    written.append(True)
+                elif args[0] == "find-generic-password" and len(written) == 1:
+                    return subprocess.CompletedProcess(args, 36, "", "User interaction is not allowed.")
+                return real(*args, typed=typed)
+
+            with self.subTest(before), mock.patch.object(telegram, "_security", security):
+                self.assertEqual(self.tool("telegram", "on", "--chat", "222", typed=other), 1)
+            self.assertEqual(self.keychain.token, before)
+            self.assertEqual(telegram.chat(self.cfg), CHAT if before else None)
+
+    def test_a_token_that_cannot_be_read_is_not_taken_for_none(self):
+        self.on()
+        other = TOKEN.replace("123456", "654321")
+
+        def security(*args, typed=""):
+            if args[0] == "find-generic-password":
+                return subprocess.CompletedProcess(args, 36, "", "User interaction is not allowed.")
+            return self.keychain(*args, typed=typed)
+
+        with mock.patch.object(telegram, "_security", security):
+            self.assertEqual(self.tool("telegram", "on", "--chat", "222", typed=other), 1)
+        self.assertEqual((self.keychain.token, telegram.chat(self.cfg)), (TOKEN, CHAT))
 
     def test_what_was_done_is_said_even_when_launchd_refuses(self):
         launchd.plist_path(self.cfg).parent.mkdir(parents=True)

@@ -50,15 +50,14 @@ def turn_on(cfg: Config, token: str, chat_id: int) -> str:
     if _call(token, "getChat", {"chat_id": str(chat_id)}).get("type") != "private":
         raise Refused(t("not_private"))  # a track shows where the owner lives
     temporary = cfg.state_dir / ".telegram.tmp"
-    before = _kept()
+    before = _kept()  # a Keychain that does not say is refused here, with nothing changed
     try:
         temporary.write_text(f"{chat_id}\n", encoding="utf-8")
         _keep(token)
         os.replace(temporary, cfg.telegram_file)
-    except OSError:
-        if _kept() != before:
-            _keep(before) if before else _forget()
-        raise Refused(t("not_saved")) from None
+    except (OSError, Refused) as e:
+        _put(before) if before else _forget()
+        raise e if isinstance(e, Refused) else Refused(t("not_saved")) from None
     return str(bot.get("username", "?"))
 
 
@@ -69,14 +68,22 @@ def turn_off(cfg: Config) -> bool:
 
 
 def _keep(token: str) -> None:
-    # `security -i` reads the command from its input: as an argument the token would be seen in `ps`
-    _security("-i", typed=f"add-generic-password -U {' '.join(ITEM)} -w {token}\n")
+    _put(token)
     if _kept() != token:
         raise Refused(t("token_not_kept"))
 
 
+def _put(token: str) -> None:
+    # `security -i` reads the command from its input: as an argument the token would be seen in `ps`
+    _security("-i", typed=f"add-generic-password -U {' '.join(ITEM)} -w {token}\n")
+
+
 def _kept() -> str:
-    return _security("find-generic-password", *ITEM, "-w").stdout.strip()
+    """Empty when there is no token."""
+    done = _security("find-generic-password", *ITEM, "-w")
+    if done.returncode not in (0, NOT_FOUND):
+        raise Refused(t("token_not_kept"))
+    return done.stdout.strip()
 
 
 def _forget() -> bool:
