@@ -58,7 +58,38 @@ TEXTS: dict[str, tuple[str, str]] = {
         "{name}: the copy did not match the original, connect the device again",
         "{name}: копия не совпала с оригиналом, подключите прибор ещё раз",
     ),
+    # Telegram
+    "sent_track": ("Detailed track {when}", "Подробный маршрут {when}"),
+    "sent_updated": ("Updated: the recording on the device has changed", "Обновлён: запись на приборе изменилась"),
+    "cut_short": (
+        "The recording is cut short, here is what could be read",
+        "Запись оборвана, здесь то, что прочиталось",
+    ),
+    "title_refused": ("Telegram did not take the track", "Telegram не принял трек"),
+    "no_token": (
+        "the bot's token is not in the Keychain, run `inreach-usb telegram on` again",
+        "в Связке ключей нет токена бота, запустите `inreach-usb telegram on` ещё раз",
+    ),
+    "ask_token": ("The bot's token (it is not shown): ", "Токен бота (на экране не виден): "),
+    "not_a_token": ("this is not a bot's token", "это не похоже на токен бота"),
+    "not_private": (
+        "this chat is not a private one; a track shows where you live, so it goes to a private chat only",
+        "это не личный чат; по треку видно, где вы живёте, поэтому он уходит только в личный",
+    ),
+    "token_not_kept": ("the Keychain did not take the token", "Связка ключей не приняла токен"),
+    "no_answer": ("Telegram does not answer, try again later", "Telegram не отвечает, попробуйте позже"),
+    "not_turned_on": ("sending is not turned on: {why}", "отправка не включена: {why}"),
+    "turned_on": (
+        "new tracks will go to your private chat with @{bot}",
+        "новые треки будут приходить в личный чат с @{bot}",
+    ),
+    "turned_off": (
+        "sending is off, the token is removed from the Keychain",
+        "отправка выключена, токен из Связки ключей удалён",
+    ),
     # the log
+    "sent": ("sent to Telegram: {n}", "отправлено в Telegram: {n}"),
+    "send_later": ("not sent yet, waiting for Telegram: {n}", "пока не отправлено, жду Telegram: {n}"),
     "folder_not_opened": ("the folder with the tracks did not open", "папка с треками не открылась"),
     "not_shown": (
         "the notification was not shown, it is repeated at the next run",
@@ -87,6 +118,14 @@ TEXTS: dict[str, tuple[str, str]] = {
         "поставить LaunchAgent и команду в ~/.local/bin",
     ),
     "help_lang": ("the language of notifications and commands", "язык уведомлений и команд"),
+    "help_telegram": (
+        "send new tracks to your private chat with your Telegram bot (off at first)",
+        "присылать новые треки в личный чат с вашим ботом Telegram (сначала выключено)",
+    ),
+    "help_chat": (
+        "your numeric Telegram id, the same as the id of your private chat with the bot",
+        "ваш числовой id в Telegram, он же id вашего личного чата с ботом",
+    ),
     "help_uninstall": ("remove them; the tracks stay", "убрать их; треки остаются"),
     "no_device": (
         "the device is not connected (no /Volumes/GARMIN/GARMIN/Activities)",
@@ -101,6 +140,9 @@ TEXTS: dict[str, tuple[str, str]] = {
     "last_copy": ("last copy:   {at}", "забирал:  {at}"),
     "last_run": ("last run:    {at}", "проверял: {at}"),
     "never": ("never", "ещё ни разу"),
+    "sending_on": ("telegram:    on", "telegram: включён"),
+    "sending_off": ("telegram:    off", "telegram: выключен"),
+    "unsent": ("not sent:    {names}", "не ушли:  {names}"),
     "unreadable": ("cannot be read", "не читается"),
     "not_fit": ("not a FIT file", "не файл FIT"),
     "broken": ("the recording is cut short", "запись оборвана"),
@@ -120,6 +162,7 @@ PROBLEMS = (
     "gpx_not_written",
     "damaged_on_device",
     "copy_differs",
+    "no_token",
 )
 
 _index = 0

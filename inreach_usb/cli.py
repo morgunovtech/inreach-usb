@@ -5,12 +5,15 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import getpass
 import json
 import os
+import sys
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 
-from . import __version__, fit, i18n, launchd, notify, sync, track
+from . import __version__, fit, i18n, launchd, notify, sync, telegram, track
 from .config import Config
 from .i18n import t
 from .track import Track
@@ -29,29 +32,46 @@ def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:
     install = commands.add_parser("install", help=t("help_install"))
     install.add_argument("--lang", choices=i18n.LANGUAGES, help=t("help_lang"))
     commands.add_parser("uninstall", help=t("help_uninstall"))
+    sending = commands.add_parser("telegram", help=t("help_telegram"))
+    sending.add_argument("switch", choices=("on", "off"))
+    sending.add_argument("--chat", type=int, metavar="ID", help=t("help_chat"))
     args = parser.parse_args(argv)
     if args.command == "run":
         return cmd_run(cfg, args.quiet)
     if args.command == "install":
         return cmd_install(cfg, args.lang)
+    if args.command == "telegram":
+        if args.switch == "off":
+            return cmd_telegram_off(cfg)
+        if args.chat is None:
+            sending.error("--chat ID")
+        return cmd_telegram_on(cfg, args.chat)
     return {"status": cmd_status, "convert": cmd_convert, "uninstall": cmd_uninstall}[args.command](cfg)
 
 
 def cmd_run(cfg: Config, quiet: bool = False) -> int:
     device = sync.find_device(cfg)
-    if device is None:
-        if not quiet:
-            print(t("no_device"))
+    if device is None and not quiet:
+        print(t("no_device"))
+    if device is None and telegram.chat(cfg) is None:
         return 0
+    with _alone(cfg):
+        code = _pull(cfg, device, quiet) if device else 0
+        return max(code, _send(cfg, quiet))  # last: the owner already knows what arrived
+
+
+@contextlib.contextmanager
+def _alone(cfg: Config) -> Iterator[None]:
+    """launchd and a hand run at once: one after the other."""
     cfg.state_dir.mkdir(parents=True, exist_ok=True)
     with (cfg.state_dir / "lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # launchd and a hand run at once: one after the other
-        return _pull(cfg, device, quiet)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def _pull(cfg: Config, device: Path, quiet: bool) -> int:
     """Keeps in state.json: `unsaid` — copies not announced yet, `problems` — what is wrong as of the last run,
-    `said` — what the owner has already been told during this connection."""
+    `said` — what the owner has already been told during this connection, `unsent` — copies for Telegram."""
     state = load_state(cfg)
     connection = connection_id(device)
     result = sync.Result()
@@ -67,6 +87,8 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
         result.problems.insert(0, t("interrupted", why=e.strerror))
     finally:  # before anything is shown: a run stopped from here on loses neither a copy nor a refusal
         state["unsaid"] = {**state.get("unsaid", {}), **result.copied}
+        if telegram.chat(cfg) is not None:
+            state["unsent"] = {**result.copied, **state.get("unsent", {})}
         at = datetime.now().isoformat(timespec="seconds")
         if result.copied:
             state["last_copy"] = at
@@ -97,6 +119,54 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
     return 1 if problems else 0
 
 
+def _send(cfg: Config, quiet: bool) -> int:
+    """Sends what `unsent` holds. `refused` — why Telegram does not take it, and whether the owner has been told."""
+    chat, state = telegram.chat(cfg), load_state(cfg)
+    waiting = state.get("unsent")
+    if chat is None or not waiting:
+        return 0
+    if not save_state(cfg, state):  # what has gone could not be struck off, and would go again at every run
+        log(t("not_saved"))
+        return 1
+    sent, code = 0, 0
+    try:
+        for stem, kind in sorted(waiting.items()):
+            try:
+                made = _read(cfg, stem)
+            except (OSError, fit.FitError):  # removed by the owner, or no track at all: that has been said
+                made = None
+            if made and made.points:
+                data = track.gpx(made).encode()
+                telegram.send(telegram.token(), chat, f"{stem}.gpx", data, notify.caption(made, kind == sync.CHANGED))
+                sent += 1
+            del waiting[stem]
+            state.pop("refused", None)
+            if not save_state(cfg, state):
+                log(t("not_saved"))
+                code = 1
+                break
+    except telegram.Offline:
+        _say(t("send_later", n=len(waiting)), quiet)
+    except telegram.Refused as e:
+        code, before = 1, state.get("refused", {})
+        told = before.get("told", False) and i18n.retell(before.get("why", "")) == str(e)
+        if not told:
+            log(f"{t('title_refused')}: {e}")
+            told = notify.send(f"{notify.TITLE}: {t('title_refused')}", f"⚠️ {e}")
+        state["refused"] = {"why": str(e), "told": told}
+        save_state(cfg, state)
+    if sent:
+        _say(t("sent", n=sent), quiet)
+    return code
+
+
+def _say(line: str, quiet: bool) -> None:
+    if quiet:
+        log(line)
+    else:
+        print(line)
+
+
 def connection_id(device: Path) -> list[int]:
     """Changes with every mount: a FAT root has no date of its own, macOS shows the time of the mount."""
     try:
@@ -111,7 +181,7 @@ def describe(cfg: Config, copied: dict[str, str]) -> tuple[list[Track], list[Tra
     new, changed, problems = [], [], []
     for stem, kind in sorted(copied.items()):
         try:
-            made = track.build(stem, fit.read((cfg.originals / f"{stem}.fit").read_bytes()))
+            made = _read(cfg, stem)
         except fit.FitError:
             problems.append(t("not_a_track", name=stem))
             continue
@@ -121,6 +191,10 @@ def describe(cfg: Config, copied: dict[str, str]) -> tuple[list[Track], list[Tra
         if not made.complete:
             problems.append(t("broken_gpx", name=stem))
     return new, changed, problems
+
+
+def _read(cfg: Config, stem: str) -> Track:
+    return track.build(stem, fit.read((cfg.originals / f"{stem}.fit").read_bytes()))
 
 
 def cmd_status(cfg: Config) -> int:
@@ -139,6 +213,11 @@ def cmd_status(cfg: Config) -> int:
         print(t("without_gpx", names=", ".join(missing)))
     print(t("last_copy", at=state.get("last_copy", t("never"))))
     print(t("last_run", at=state.get("last_run", t("never"))))
+    print(t("sending_off" if telegram.chat(cfg) is None else "sending_on"))
+    if state.get("unsent"):
+        print(t("unsent", names=", ".join(sorted(state["unsent"]))))
+    if state.get("refused"):
+        print(f"⚠️  {t('title_refused')}: {i18n.retell(state['refused']['why'])}")
     for problem in state.get("problems", []):
         print(f"⚠️  {i18n.retell(problem)}")
     return 0 if agent else 1
@@ -179,7 +258,45 @@ def cmd_install(cfg: Config, lang: str | None = None) -> int:
     return 0
 
 
+def cmd_telegram_on(cfg: Config, chat: int) -> int:
+    token = getpass.getpass(t("ask_token")) if sys.stdin.isatty() else sys.stdin.readline()
+    try:
+        bot = telegram.turn_on(cfg, token.strip(), chat)
+    except telegram.Refused as e:
+        print(t("not_turned_on", why=e))
+        return 1
+    except telegram.Offline:
+        print(t("not_turned_on", why=t("no_answer")))
+        return 1
+    _refresh_agent(cfg)
+    print(t("turned_on", bot=bot))
+    return 0
+
+
+def cmd_telegram_off(cfg: Config) -> int:
+    _stop_sending(cfg)
+    _refresh_agent(cfg)
+    print(t("turned_off"))
+    return 0
+
+
+def _stop_sending(cfg: Config) -> None:
+    with _alone(cfg):
+        telegram.turn_off(cfg)
+        state = load_state(cfg)
+        if state.keys() & {"unsent", "refused"}:
+            save_state(cfg, {k: v for k, v in state.items() if k not in ("unsent", "refused")})
+
+
+def _refresh_agent(cfg: Config) -> None:
+    """Its schedule depends on whether sending is on (launchd.build)."""
+    if launchd.plist_path(cfg).exists():
+        launchd.install(cfg)
+
+
 def cmd_uninstall(cfg: Config) -> int:
+    if telegram.chat(cfg) is not None:
+        _stop_sending(cfg)
     print(t("removed" if launchd.uninstall(cfg) else "was_not_installed"))
     return 0
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.0 — 2027-01-02
+
+- New tracks can also come to your private chat with your own Telegram bot, as GPX files with the date, times and kilometres: `inreach-usb telegram on --chat ID`. Off until you turn it on; `telegram off` and `uninstall` remove the token, which is kept in the macOS Keychain.
+- A track that could not be sent waits for the internet: with Telegram on, the agent also runs every half an hour.
+
 ## 0.2.0 — 2026-12-28
 
 - English: notifications, commands and the README. It is the default; `inreach-usb install --lang ru` switches to Russian and the choice is kept in the state folder. The Russian texts are the same as before.
