@@ -38,6 +38,23 @@ def summary(new: list[Track], changed: list[Track], problems: list[str]) -> tupl
     return f"{TITLE}: {', '.join(parts)}", "\n".join(_lines(new + changed, problems))
 
 
+def caption(track: Track, updated: bool) -> str:
+    """What is written under the file in Telegram. The times are of the first and the last point."""
+    first, last = (datetime.fromtimestamp(p.time) for p in (track.segments[0][0], track.segments[-1][-1]))
+    if first.date() == last.date():
+        when = f"{day(first)}, {first:%H:%M}–{last:%H:%M}"
+    else:
+        when = f"{day(first)}, {first:%H:%M} – {day(last)}, {last:%H:%M}"
+    lines = [f"🥾 {t('sent_track', when=when)} · {km(track.metres)}"]
+    if updated:
+        lines.append(t("sent_updated"))
+    if track.sparse:
+        lines.append(t("sparse_one", share=round(track.sparse_share * 100)))
+    if not track.complete:
+        lines.append(f"⚠️ {t('cut_short')}")
+    return "\n".join(lines)
+
+
 def _lines(tracks: list[Track], problems: list[str]) -> list[str]:
     tracks = sorted(tracks, key=lambda x: x.started)
     if len(tracks) > SHOWN:

@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from inreach_usb import telegram
 from inreach_usb.config import Config
 from inreach_usb.fit import EPOCH, crc16
 
@@ -42,6 +45,27 @@ def activity(times: list[int], metres: float | None = None, step: float = STEP, 
     return wrap(body)
 
 
+class Keychain:
+    """Stands in for /usr/bin/security: the tests never touch the real Keychain."""
+
+    def __init__(self):
+        self.token: str | None = None
+        self.broken = False
+        self.arguments: list[tuple[str, ...]] = []
+
+    def __call__(self, *args: str, typed: str = "") -> subprocess.CompletedProcess:
+        self.arguments.append(args)
+        if self.broken:
+            return subprocess.CompletedProcess(args, 36, "", "User interaction is not allowed.")
+        if args[0] == "-i":
+            self.token = typed.split()[-1]
+        elif self.token is None:
+            return subprocess.CompletedProcess(args, telegram.NOT_FOUND, "", "could not be found")
+        elif args[0] == "delete-generic-password":
+            self.token = None
+        return subprocess.CompletedProcess(args, 0, f"{self.token}\n", "")
+
+
 class DeviceCase(unittest.TestCase):
     """A home folder and a fake /Volumes, with a device that can be connected."""
 
@@ -52,6 +76,10 @@ class DeviceCase(unittest.TestCase):
         self.cfg = Config(home=root / "home", volumes=root / "Volumes")
         self.cfg.home.mkdir()
         self.cfg.volumes.mkdir()
+        self.keychain = Keychain()
+        patch = mock.patch.object(telegram, "_security", self.keychain)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def connect(self, files: dict[str, bytes], volume: str = "GARMIN") -> Path:
         activities = self.cfg.volumes / volume / "GARMIN" / "Activities"
