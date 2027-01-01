@@ -77,10 +77,11 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
     result = sync.Result()
     finished = False
 
-    def queue(stem: str, kind: str) -> None:
+    def queue(stem: str, kind: str, digest: str) -> None:
         """For Telegram, before the copy is in place: a run that stops after that will not find the track new again."""
         waiting = state.get("unsent", {})
-        state["unsent"] = {stem: kind, **waiting}
+        kind = waiting.get(stem, {}).get("kind", kind)  # one that never went is still new
+        state["unsent"] = {**waiting, stem: {"kind": kind, "digest": digest}}
         if not save_state(cfg, state):
             state["unsent"] = waiting
             raise sync.CopyError(t("not_saved"))
@@ -138,14 +139,21 @@ def _send(cfg: Config, quiet: bool) -> int:
         return 1
     sent, code = 0, 0
     try:
-        for stem, kind in sorted(waiting.items()):
+        for stem, queued in sorted(waiting.items()):
             try:
-                made = _read(cfg, stem)
-            except (OSError, fit.FitError):  # removed by the owner, or no track at all: that has been said
+                data = (cfg.originals / f"{stem}.fit").read_bytes()
+                if sync.digest(data) != queued["digest"]:  # the new copy did not take its place: the next one will
+                    continue
+                made = track.build(stem, fit.read(data))
+            except (FileNotFoundError, fit.FitError):  # removed by the owner, or no track at all: that has been said
                 made = None
+            except OSError as e:
+                log(f"{stem}: {e.strerror}")
+                code = 1
+                continue
             if made and made.points:
-                data = track.gpx(made).encode()
-                telegram.send(telegram.token(), chat, f"{stem}.gpx", data, notify.caption(made, kind == sync.CHANGED))
+                caption = notify.caption(made, updated=queued["kind"] == sync.CHANGED)
+                telegram.send(telegram.token(), chat, f"{stem}.gpx", track.gpx(made).encode(), caption)
                 sent += 1
             del waiting[stem]
             state.pop("refused", None)
@@ -189,7 +197,7 @@ def describe(cfg: Config, copied: dict[str, str]) -> tuple[list[Track], list[Tra
     new, changed, problems = [], [], []
     for stem, kind in sorted(copied.items()):
         try:
-            made = _read(cfg, stem)
+            made = track.build(stem, fit.read((cfg.originals / f"{stem}.fit").read_bytes()))
         except fit.FitError:
             problems.append(t("not_a_track", name=stem))
             continue
@@ -199,10 +207,6 @@ def describe(cfg: Config, copied: dict[str, str]) -> tuple[list[Track], list[Tra
         if not made.complete:
             problems.append(t("broken_gpx", name=stem))
     return new, changed, problems
-
-
-def _read(cfg: Config, stem: str) -> Track:
-    return track.build(stem, fit.read((cfg.originals / f"{stem}.fit").read_bytes()))
 
 
 def cmd_status(cfg: Config) -> int:
@@ -280,8 +284,8 @@ def cmd_telegram_on(cfg: Config, chat: int) -> int:
             why = e if isinstance(e, telegram.Refused) else t("no_answer")
             print(t("not_turned_on" if before is None else "not_changed", why=why))
             return 1
+        print(t("turned_on", bot=bot))  # before the agent: launchd may refuse it, and this is done all the same
         _refresh_agent(cfg)
-    print(t("turned_on", bot=bot))
     return 0
 
 
@@ -289,8 +293,8 @@ def cmd_telegram_off(cfg: Config) -> int:
     with _alone(cfg):
         gone = telegram.turn_off(cfg)
         _forget_queue(cfg)
+        print(t("turned_off" if gone else "token_left"))
         _refresh_agent(cfg)
-    print(t("turned_off" if gone else "token_left"))
     return 0 if gone else 1
 
 
@@ -313,9 +317,9 @@ def cmd_uninstall(cfg: Config) -> int:
     with _alone(cfg):
         gone = telegram.turn_off(cfg)  # a token may be there without a chat
         _forget_queue(cfg)
+        if not gone:
+            print(t("token_left"))
         print(t("removed" if launchd.uninstall(cfg) else "was_not_installed"))
-    if not gone:
-        print(t("token_left"))
     return 0 if gone else 1
 
 

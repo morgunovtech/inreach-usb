@@ -243,7 +243,41 @@ class Sending(DeviceCase):
 
         with mock.patch.object(cli.sync.os, "replace", replace):
             self.tool()
-        self.assertEqual(seen, [{A: "new"}])
+        [queue] = seen
+        self.assertEqual((list(queue), queue[A]["kind"]), ([A], "new"))
+
+    def test_a_replacement_that_failed_does_not_send_the_old_recording(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        self.tool()
+        self.on()
+        self.connect({f"{A}.fit": activity([*DENSE, 100, 105], metres=9900)})
+        with mock.patch.object(cli.sync, "_keep", side_effect=OSError(13, "Permission denied")):
+            self.tool()
+        self.tool("status")
+        self.assertIn(f"not sent:    {A}", self.out)
+        self.assertEqual(self.files(), [])
+        self.tool()
+        [(_, caption)] = self.files()
+        self.assertIn("9.9 km", caption)
+
+    def test_a_copy_that_cannot_be_read_now_waits(self):
+        self.on()
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(telegram, "API", "http://127.0.0.1:1"):
+            self.tool()
+        real = cli.Path.read_bytes
+
+        def refuse(path):
+            if path.parent == self.cfg.originals:
+                raise PermissionError(13, "Permission denied")
+            return real(path)
+
+        (self.cfg.volumes / "GARMIN").rename(self.cfg.home / "away")
+        with mock.patch.object(cli.Path, "read_bytes", refuse):
+            self.assertEqual(self.tool(), 1)
+        self.assertEqual(self.files(), [])
+        self.tool()
+        self.assertEqual(len(self.files()), 1)
 
     def test_a_copy_is_made_with_a_full_disk_while_sending_is_off(self):
         self.connect({f"{A}.fit": activity(DENSE)})
@@ -297,6 +331,31 @@ class Sending(DeviceCase):
         self.assertIn("free space", self.out)
         self.assertIsNone(self.keychain.token)
         self.assertIsNone(telegram.chat(self.cfg))
+
+    def test_a_second_turning_on_that_cannot_be_written_gives_the_first_token_back(self):
+        self.on()
+        other = TOKEN.replace("123456", "654321")
+        for name in ("write_text", "replace"):
+            target = cli.Path if name == "write_text" else telegram.os
+            with self.subTest(name), mock.patch.object(target, name, side_effect=OSError(28, "No space left")):
+                self.assertEqual(self.tool("telegram", "on", "--chat", "222", typed=other), 1)
+            self.assertIn("go on to the same chat as before", self.out)
+            self.assertEqual((self.keychain.token, telegram.chat(self.cfg)), (TOKEN, CHAT))
+
+    def test_what_was_done_is_said_even_when_launchd_refuses(self):
+        launchd.plist_path(self.cfg).parent.mkdir(parents=True)
+        launchd.plist_path(self.cfg).write_bytes(b"")
+        for switch, said in ((("on", "--chat", str(CHAT)), "@made_up_bot"), (("off",), "sending is off")):
+            out = io.StringIO()
+            with (
+                self.subTest(switch),
+                mock.patch.object(launchd, "install", side_effect=SystemExit("launchctl bootstrap: no")),
+                mock.patch("sys.stdin", io.StringIO(TOKEN)),
+                contextlib.redirect_stdout(out),
+                self.assertRaises(SystemExit),
+            ):
+                cli.main(["telegram", *switch], self.cfg)
+            self.assertIn(said, out.getvalue())
 
     def test_a_queue_left_by_a_full_disk_does_not_go_after_the_next_turning_on(self):
         self.on()
