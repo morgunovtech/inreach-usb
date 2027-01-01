@@ -1,8 +1,8 @@
 # inreach-usb
 
-Copies new tracks from a Garmin inReach over USB to the Mac and converts them to GPX. Plug the device in: the new recordings appear in `~/inReach-tracks`, the folder opens in Finder, and a notification says how many there are, their dates and kilometres. No Garmin apps, no account, nothing is sent anywhere.
+Copies new tracks from a Garmin inReach over USB to the Mac and converts them to GPX. Plug the device in: the new recordings appear in `~/inReach-tracks`, the folder opens in Finder, and a notification says how many there are, their dates and kilometres. No Garmin apps, no account. Nothing is sent anywhere, unless you turn on [sending to your own Telegram](#to-your-telegram).
 
-**Status:** v0.2.0, in the author's own use with an inReach Mini 2 since December 2026 · **License:** [MIT](LICENSE) · **Русская версия:** [README.ru.md](README.ru.md)
+**Status:** v0.3.0 (sending to Telegram is new and not yet seen on a real trip), in the author's own use with an inReach Mini 2 since December 2026 · **License:** [MIT](LICENSE) · **Русская версия:** [README.ru.md](README.ru.md)
 
 Python 3.12+ and its standard library only. The tool reads the device and never writes to it.
 
@@ -29,7 +29,7 @@ The folder of the clone cannot be `~/inreach-tracks`: a Mac's disk ignores case,
 
 ## What happens when you connect the device
 
-1. The LaunchAgent `tech.morgunov.inreach-usb` starts whenever a disk appears on the Mac (`StartOnMount`) and at login. No `/Volumes/GARMIN/GARMIN/Activities` — it leaves at once.
+1. The LaunchAgent `tech.morgunov.inreach-usb` starts whenever a disk appears on the Mac (`StartOnMount`) and at login (with [Telegram](#to-your-telegram) on, every half an hour too). No `/Volumes/GARMIN/GARMIN/Activities` — it leaves at once.
 2. It copies into `~/inReach-tracks/fit` the recordings that are not there or have changed. A copy is compared with the original byte by byte before it takes its place.
 3. It converts each into `~/inReach-tracks/<name>.gpx`. A pause longer than 30 minutes splits the track into parts (`<trkseg>`): the two ends of a pause are not joined by a straight line.
 4. With a new track it opens `~/inReach-tracks` in Finder and selects the newest.
@@ -54,6 +54,26 @@ macOS has no app of its own for GPX. These work:
 
 Both load the map from the internet, so its provider sees which area you look at.
 
+## To your Telegram
+
+Off until you turn it on. Then every new track also comes as a GPX file to your private chat with your own Telegram bot, with its date, times and kilometres. If you run [inreach-telegram](https://github.com/morgunovtech/inreach-telegram), take the same bot: after a trip it sends a rough track from the satellite points, and this tool adds the detailed one when you plug the device in.
+
+You need a bot (from [@BotFather](https://t.me/BotFather); press Start in your chat with it) and your numeric Telegram id. Telegram Desktop shows the id in your profile after Settings → Advanced → Experimental settings → Show Peer IDs in Profile.
+
+```bash
+inreach-usb telegram on --chat 123456789
+```
+
+It asks for the bot's token, checks both with Telegram and keeps the token in the macOS Keychain. A group is refused: a track shows where you live.
+
+- Only what is copied from then on is sent; the tracks you already have stay on the Mac.
+- No internet, or Telegram is down: the track waits, and the agent tries again every half an hour, without the device.
+- A recording that has changed on the device is sent again and marked as updated.
+- Telegram refuses (the token was revoked, the bot is blocked): one notification, a line in `inreach-usb status`, and the track waits. Run `telegram on` again.
+- An answer lost on the way from Telegram can bring the same file twice.
+
+`inreach-usb telegram off` stops it and removes the token. The files already sent stay in the chat until you delete them there.
+
 ## Commands
 
 `install` links the command into `~/.local/bin`. If `inreach-usb` is not found, that folder is not in your `PATH` yet; add it and open a new terminal:
@@ -66,6 +86,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
 inreach-usb status      # is the agent installed, is the device connected, the last tracks
 inreach-usb run         # copy now, without waiting for a connection
 inreach-usb convert     # make every GPX again from fit/
+inreach-usb telegram on --chat ID   # send new tracks to your private chat; `telegram off` stops it
 inreach-usb install     # install the agent and the command (again after a change in launchd.py)
 inreach-usb uninstall   # remove the agent and the command; the tracks stay
 ```
@@ -76,7 +97,9 @@ The log is `~/Library/Logs/inreach-usb.log`: numbers and file names, no position
 
 ## Privacy
 
-Tracks are personal movements. They stay in `~/inReach-tracks` on this Mac, are sent nowhere and never get into the repository; the positions in the tests are made up.
+Tracks are personal movements. They stay in `~/inReach-tracks` on this Mac and never get into the repository; the positions in the tests are made up.
+
+The tool goes to the network only when you have turned Telegram on, and only to `api.telegram.org`. Telegram then keeps the files, with the start and the end of every track, and chats with bots are not end-to-end encrypted. The token is in your login Keychain, readable by programs you run, like any item made with `security`.
 
 ## Checks
 
@@ -92,7 +115,8 @@ ruff check . && ruff format --check . && python3 -m unittest discover -s tests -
 |---|---|---|
 | The LaunchAgent `tech.morgunov.inreach-usb` | `~/Library/LaunchAgents/tech.morgunov.inreach-usb.plist` | `inreach-usb uninstall` |
 | The link to the command | `~/.local/bin/inreach-usb` | `inreach-usb uninstall` |
-| State, the choice of language and the log | `~/Library/Application Support/inreach-usb/`, `~/Library/Logs/inreach-usb.log` | delete |
+| With Telegram on: the bot's token, and the tracks sent | the login Keychain, item `inreach-usb`; your chat with the bot | `inreach-usb telegram off` (`uninstall` does it too); delete the messages in the chat |
+| State, the choice of language, the chat's id and the log | `~/Library/Application Support/inreach-usb/`, `~/Library/Logs/inreach-usb.log` | delete |
 | Access to removable volumes, when macOS asked for it | System Settings → Privacy & Security → Files & Folders | switch off |
 | The tracks | `~/inReach-tracks` | delete the folder (these are all the copies) |
 | SonarQube Cloud: the project `morgunovtech_inreach-tracks` (automatic analysis, no token here) and its GitHub App on this repository | sonarcloud.io; GitHub → Settings → Applications | delete the project on sonarcloud.io, remove the repository from the app's installation |

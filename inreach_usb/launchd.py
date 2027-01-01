@@ -1,4 +1,7 @@
-"""The LaunchAgent: launchd starts `inreach-usb run` on every mount of a disk."""
+"""The LaunchAgent: launchd starts `inreach-usb run` on every mount of a disk.
+
+While sending to Telegram is on, every half an hour too: a track that had no internet waits for it.
+"""
 
 from __future__ import annotations
 
@@ -8,9 +11,11 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import telegram
 from .config import Config
 
 LABEL = "tech.morgunov.inreach-usb"
+RETRY = 30 * 60
 SCRIPT = Path(__file__).resolve().parent.parent / "bin" / "inreach-usb"
 
 
@@ -23,7 +28,8 @@ def link_path(cfg: Config) -> Path:
 
 
 def build(cfg: Config, script: Path = SCRIPT) -> dict:
-    return {
+    often = {"StartInterval": RETRY} if telegram.chat(cfg) is not None else {}
+    return often | {
         "Label": LABEL,
         "ProgramArguments": [str(script), "run", "--quiet"],
         "StartOnMount": True,
