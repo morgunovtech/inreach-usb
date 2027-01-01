@@ -99,6 +99,7 @@ ruff check . && ruff format --check . && python3 -m unittest discover -s tests -
 | Состояние, выбор языка и журнал | `~/Library/Application Support/inreach-usb/`, `~/Library/Logs/inreach-usb.log` | удалить |
 | Доступ к съёмным томам, если macOS его спросила | Системные настройки → Конфиденциальность и безопасность → Файлы и папки | выключить |
 | Треки | `~/inReach-tracks` | удалить папку (это и есть все копии) |
+| SonarQube Cloud: проект `morgunovtech_inreach-tracks` (автоматический анализ, токена здесь нет) и его приложение GitHub на этом репозитории | sonarcloud.io; GitHub → Settings → Applications | удалить проект на sonarcloud.io, убрать репозиторий из установки приложения |
 
 Затем удалить клон.
 
