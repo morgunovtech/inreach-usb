@@ -12,7 +12,9 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from . import fit, track
@@ -55,18 +57,22 @@ def find_device(cfg: Config) -> Path | None:
     return None
 
 
-def pull(cfg: Config, activities: Path, result: Result) -> None:
-    """Fills `result` as it goes: when the cable comes out halfway, what was copied is still reported."""
+def pull(cfg: Config, activities: Path, result: Result, before: Callable[[str, str], None] | None = None) -> None:
+    """Fills `result` as it goes: when the cable comes out halfway, what was copied is still reported.
+
+    `before(recording, kind)` is called with a checked copy, just before it takes its place.
+    A CopyError from it leaves things as they were, and the next run finds the recording new again.
+    """
     cfg.originals.mkdir(parents=True, exist_ok=True)
     for name in sorted(os.listdir(activities)):
         if not NAME.fullmatch(name):
             continue
         stem = name[:-4]
         target, made_before = cfg.originals / f"{stem}.fit", cfg.tracks / f"{stem}.gpx"
-        existed = target.exists()
+        kind = CHANGED if target.exists() else NEW
         try:
-            if copy(activities / name, target, made_before):
-                result.copied[stem] = CHANGED if existed else NEW
+            if copy(activities / name, target, made_before, before and partial(before, stem, kind)):
+                result.copied[stem] = kind
         except CopyError as e:
             result.problems.append(str(e))
             continue
@@ -80,7 +86,7 @@ def pull(cfg: Config, activities: Path, result: Result) -> None:
             result.problems.append(t("gpx_not_written", name=stem, why=e.strerror))
 
 
-def copy(source: Path, target: Path, derived: Path) -> bool:
+def copy(source: Path, target: Path, derived: Path, before: Callable[[], None] | None = None) -> bool:
     """True when a new copy was made. The old copy is replaced only by a checked one.
 
     `derived`, the GPX of the old copy, goes first: a run that stops before the new GPX
@@ -103,6 +109,8 @@ def copy(source: Path, target: Path, derived: Path) -> bool:
         if temporary.read_bytes() != source.read_bytes():
             raise CopyError(t("copy_differs", name=target.stem))
         os.utime(temporary, (modified, modified))
+        if before:
+            before()
         if old is not None:
             derived.unlink(missing_ok=True)
             _keep(target, old)

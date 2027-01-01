@@ -8,6 +8,7 @@ in the log or in an error. (Every address of the Bot API holds the token, so no 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import urllib.error
@@ -52,14 +53,21 @@ def turn_on(cfg: Config, token: str, chat_id: int) -> str:
     _security("-i", typed=f"add-generic-password -U {' '.join(ITEM)} -w {token}\n")
     if _security("find-generic-password", *ITEM, "-w").stdout.strip() != token:
         raise Refused(t("token_not_kept"))
-    cfg.state_dir.mkdir(parents=True, exist_ok=True)
-    cfg.telegram_file.write_text(f"{chat_id}\n", encoding="utf-8")
+    temporary = cfg.state_dir / ".telegram.tmp"
+    try:
+        temporary.write_text(f"{chat_id}\n", encoding="utf-8")
+        os.replace(temporary, cfg.telegram_file)
+    except OSError:
+        if chat(cfg) is None:
+            turn_off(cfg)
+        raise Refused(t("not_saved")) from None
     return str(bot.get("username", "?"))
 
 
-def turn_off(cfg: Config) -> None:
+def turn_off(cfg: Config) -> bool:
+    """False when the Keychain did not let the token go."""
     cfg.telegram_file.unlink(missing_ok=True)
-    _security("delete-generic-password", *ITEM)
+    return _security("delete-generic-password", *ITEM).returncode in (0, NOT_FOUND)
 
 
 def token() -> str:

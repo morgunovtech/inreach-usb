@@ -79,6 +79,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     "token_not_kept": ("the Keychain did not take the token", "Связка ключей не приняла токен"),
     "no_answer": ("Telegram does not answer, try again later", "Telegram не отвечает, попробуйте позже"),
     "not_turned_on": ("sending is not turned on: {why}", "отправка не включена: {why}"),
+    "not_changed": (
+        "nothing has changed, new tracks go on to the same chat as before: {why}",
+        "ничего не изменилось, новые треки идут в прежний чат: {why}",
+    ),
     "turned_on": (
         "new tracks will go to your private chat with @{bot}",
         "новые треки будут приходить в личный чат с @{bot}",
@@ -86,6 +90,10 @@ TEXTS: dict[str, tuple[str, str]] = {
     "turned_off": (
         "sending is off, the token is removed from the Keychain",
         "отправка выключена, токен из Связки ключей удалён",
+    ),
+    "token_left": (
+        "sending is off, but the token is still in the Keychain: delete the item “inreach-usb” in Keychain Access",
+        "отправка выключена, но токен бота остался: удалите запись «inreach-usb» в приложении «Связка ключей»",
     ),
     # the log
     "sent": ("sent to Telegram: {n}", "отправлено в Telegram: {n}"),
@@ -157,6 +165,7 @@ TEXTS: dict[str, tuple[str, str]] = {
 PROBLEMS = (
     "no_access",
     "interrupted",
+    "not_saved",
     "not_a_track",
     "broken_gpx",
     "gpx_not_written",

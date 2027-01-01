@@ -2,6 +2,7 @@
 
 import contextlib
 import email
+import fcntl
 import io
 import json
 import threading
@@ -218,6 +219,98 @@ class Sending(DeviceCase):
         with mock.patch.object(cli, "save_state", lambda cfg, state: False):
             self.assertEqual(self.tool(), 1)
             self.assertEqual(self.tool(), 1)
+        self.assertEqual(self.files(), [])
+
+    def test_a_track_that_could_not_be_queued_is_not_copied_yet_and_goes_next_time(self):
+        self.on()
+        self.connect({f"{A}.fit": activity(DENSE), f"{B}.fit": activity(DENSE)})
+        with mock.patch.object(cli, "save_state", lambda cfg, state: False):
+            self.assertEqual(self.tool(), 1)
+        self.assertEqual(list(self.cfg.originals.iterdir()), [])
+        self.assertEqual(self.said[0][1].count("free space"), 1)
+        self.assertEqual(self.tool(), 0)
+        self.assertEqual([name for name, _ in self.files()], [f"{A}.gpx", f"{B}.gpx"])
+
+    def test_the_queue_is_on_the_disk_before_the_copy_is_in_its_place(self):
+        self.on()
+        self.connect({f"{A}.fit": activity(DENSE)})
+        real, seen = cli.sync.os.replace, []
+
+        def replace(source, target):
+            if str(target).endswith(f"{A}.fit"):  # a run killed here or later has lost nothing
+                seen.append(cli.load_state(self.cfg).get("unsent"))
+            real(source, target)
+
+        with mock.patch.object(cli.sync.os, "replace", replace):
+            self.tool()
+        self.assertEqual(seen, [{A: "new"}])
+
+    def test_a_copy_is_made_with_a_full_disk_while_sending_is_off(self):
+        self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(cli, "save_state", lambda cfg, state: False):
+            self.tool()
+        self.assertTrue((self.cfg.originals / f"{A}.fit").exists())
+
+    def test_a_token_that_stays_in_the_keychain_is_said_so(self):
+        for command in (["telegram", "off"], ["uninstall"]):
+            with self.subTest(command), mock.patch.object(launchd, "uninstall", lambda cfg: True):
+                self.on()
+                self.keychain.broken = True
+                self.assertEqual(self.tool(*command), 1)
+                self.assertIn("still in the Keychain", self.out)
+                self.assertFalse(self.cfg.telegram_file.exists())
+                self.keychain.broken = False
+
+    def test_uninstall_removes_a_token_left_without_a_chat(self):
+        self.on()
+        self.cfg.telegram_file.unlink()
+        with mock.patch.object(launchd, "uninstall", lambda cfg: True):
+            self.assertEqual(self.tool("uninstall"), 0)
+        self.assertIsNone(self.keychain.token)
+
+    def test_the_schedule_changes_only_between_runs(self):
+        launchd.plist_path(self.cfg).parent.mkdir(parents=True)
+        launchd.plist_path(self.cfg).write_bytes(b"")
+        held = []
+
+        def install(cfg):
+            with (cfg.state_dir / "lock").open("w") as other, self.assertRaises(BlockingIOError):
+                fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.append(True)
+
+        with mock.patch.object(launchd, "install", install):
+            self.on()
+            self.tool("telegram", "off")
+        self.assertEqual(held, [True, True])
+
+    def test_a_second_turning_on_that_fails_changes_nothing_and_says_so(self):
+        self.on()
+        self.server.results["getChat"] = {"type": "group"}
+        self.assertEqual(self.tool("telegram", "on", "--chat", "-5", typed=TOKEN), 1)
+        self.assertIn("go on to the same chat as before", self.out)
+        self.assertEqual(telegram.chat(self.cfg), CHAT)
+        self.assertEqual(self.keychain.token, TOKEN)
+
+    def test_a_chat_that_cannot_be_written_leaves_sending_off_and_no_token(self):
+        with mock.patch.object(telegram.os, "replace", side_effect=OSError(28, "No space left on device")):
+            self.assertEqual(self.tool("telegram", "on", "--chat", str(CHAT), typed=TOKEN), 1)
+        self.assertIn("free space", self.out)
+        self.assertIsNone(self.keychain.token)
+        self.assertIsNone(telegram.chat(self.cfg))
+
+    def test_a_queue_left_by_a_full_disk_does_not_go_after_the_next_turning_on(self):
+        self.on()
+        device = self.connect({f"{A}.fit": activity(DENSE)})
+        with mock.patch.object(telegram, "API", "http://127.0.0.1:1"):
+            self.tool()
+        device.parent.parent.rename(self.cfg.home / "away")
+        with mock.patch.object(cli, "save_state", lambda cfg, state: False):
+            self.assertEqual(self.tool("telegram", "off"), 0)
+            self.assertEqual(self.tool("telegram", "on", "--chat", str(CHAT), typed=TOKEN), 1)
+        self.tool("status")
+        self.assertNotIn(A + "\n", self.out.split("telegram:")[1])
+        self.on()
+        self.tool()
         self.assertEqual(self.files(), [])
 
     def test_turning_on_keeps_the_token_in_the_keychain_only(self):

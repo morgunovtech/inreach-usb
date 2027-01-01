@@ -76,8 +76,17 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
     connection = connection_id(device)
     result = sync.Result()
     finished = False
+
+    def queue(stem: str, kind: str) -> None:
+        """For Telegram, before the copy is in place: a run that stops after that will not find the track new again."""
+        waiting = state.get("unsent", {})
+        state["unsent"] = {stem: kind, **waiting}
+        if not save_state(cfg, state):
+            state["unsent"] = waiting
+            raise sync.CopyError(t("not_saved"))
+
     try:
-        sync.pull(cfg, device, result)
+        sync.pull(cfg, device, result, queue if telegram.chat(cfg) is not None else None)
         finished = True
     except PermissionError:
         finished = True
@@ -87,14 +96,13 @@ def _pull(cfg: Config, device: Path, quiet: bool) -> int:
         result.problems.insert(0, t("interrupted", why=e.strerror))
     finally:  # before anything is shown: a run stopped from here on loses neither a copy nor a refusal
         state["unsaid"] = {**state.get("unsaid", {}), **result.copied}
-        if telegram.chat(cfg) is not None:
-            state["unsent"] = {**result.copied, **state.get("unsent", {})}
+        result.problems = list(dict.fromkeys(result.problems))
         at = datetime.now().isoformat(timespec="seconds")
         if result.copied:
             state["last_copy"] = at
         if finished:  # a run stopped by hand has checked nothing: what the last one found still stands
             state |= {"problems": list(result.problems), "last_run": at}
-        if not save_state(cfg, state):
+        if not save_state(cfg, state) and t("not_saved") not in result.problems:
             result.problems.append(t("not_saved"))
     arrived = [stem for stem, kind in result.copied.items() if kind == sync.NEW]
     if arrived and not notify.reveal(cfg.tracks / f"{max(arrived)}.gpx"):  # names are dates: the newest
@@ -213,10 +221,11 @@ def cmd_status(cfg: Config) -> int:
         print(t("without_gpx", names=", ".join(missing)))
     print(t("last_copy", at=state.get("last_copy", t("never"))))
     print(t("last_run", at=state.get("last_run", t("never"))))
-    print(t("sending_off" if telegram.chat(cfg) is None else "sending_on"))
-    if state.get("unsent"):
+    sending = telegram.chat(cfg) is not None
+    print(t("sending_on" if sending else "sending_off"))
+    if sending and state.get("unsent"):
         print(t("unsent", names=", ".join(sorted(state["unsent"]))))
-    if state.get("refused"):
+    if sending and state.get("refused"):
         print(f"⚠️  {t('title_refused')}: {i18n.retell(state['refused']['why'])}")
     for problem in state.get("problems", []):
         print(f"⚠️  {i18n.retell(problem)}")
@@ -260,45 +269,54 @@ def cmd_install(cfg: Config, lang: str | None = None) -> int:
 
 def cmd_telegram_on(cfg: Config, chat: int) -> int:
     token = getpass.getpass(t("ask_token")) if sys.stdin.isatty() else sys.stdin.readline()
-    try:
-        bot = telegram.turn_on(cfg, token.strip(), chat)
-    except telegram.Refused as e:
-        print(t("not_turned_on", why=e))
-        return 1
-    except telegram.Offline:
-        print(t("not_turned_on", why=t("no_answer")))
-        return 1
-    _refresh_agent(cfg)
+    with _alone(cfg):
+        before = telegram.chat(cfg)
+        try:
+            # a queue left from an earlier time must not go now: only what is copied from here on does
+            if before is None and not _forget_queue(cfg):
+                raise telegram.Refused(t("not_saved"))
+            bot = telegram.turn_on(cfg, token.strip(), chat)
+        except (telegram.Refused, telegram.Offline) as e:
+            why = e if isinstance(e, telegram.Refused) else t("no_answer")
+            print(t("not_turned_on" if before is None else "not_changed", why=why))
+            return 1
+        _refresh_agent(cfg)
     print(t("turned_on", bot=bot))
     return 0
 
 
 def cmd_telegram_off(cfg: Config) -> int:
-    _stop_sending(cfg)
-    _refresh_agent(cfg)
-    print(t("turned_off"))
-    return 0
-
-
-def _stop_sending(cfg: Config) -> None:
     with _alone(cfg):
-        telegram.turn_off(cfg)
-        state = load_state(cfg)
-        if state.keys() & {"unsent", "refused"}:
-            save_state(cfg, {k: v for k, v in state.items() if k not in ("unsent", "refused")})
+        gone = telegram.turn_off(cfg)
+        _forget_queue(cfg)
+        _refresh_agent(cfg)
+    print(t("turned_off" if gone else "token_left"))
+    return 0 if gone else 1
+
+
+def _forget_queue(cfg: Config) -> bool:
+    state = load_state(cfg)
+    left = {k: v for k, v in state.items() if k not in ("unsent", "refused")}
+    return left == state or save_state(cfg, left)
 
 
 def _refresh_agent(cfg: Config) -> None:
-    """Its schedule depends on whether sending is on (launchd.build)."""
+    """Its schedule depends on whether sending is on (launchd.build).
+
+    Only under `_alone`: a new schedule stops the agent, and a run must not be cut off in the middle.
+    """
     if launchd.plist_path(cfg).exists():
         launchd.install(cfg)
 
 
 def cmd_uninstall(cfg: Config) -> int:
-    if telegram.chat(cfg) is not None:
-        _stop_sending(cfg)
-    print(t("removed" if launchd.uninstall(cfg) else "was_not_installed"))
-    return 0
+    with _alone(cfg):
+        gone = telegram.turn_off(cfg)  # a token may be there without a chat
+        _forget_queue(cfg)
+        print(t("removed" if launchd.uninstall(cfg) else "was_not_installed"))
+    if not gone:
+        print(t("token_left"))
+    return 0 if gone else 1
 
 
 def log(line: str) -> None:
